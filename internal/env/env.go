@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"time"
 )
@@ -13,6 +14,15 @@ type Environment struct {
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
 	CookieHash string
+}
+
+var validEnvID = regexp.MustCompile(`^[a-z0-9]+$`)
+
+func validateEnvID(id string) error {
+	if !validEnvID.MatchString(id) {
+		return fmt.Errorf("env: invalid env id: %q", id)
+	}
+	return nil
 }
 
 type DockerClient interface {
@@ -47,6 +57,9 @@ func NewManager(docker DockerClient, ready ReadinessFunc) *Manager {
 func (m *Manager) Create(ctx context.Context, env Environment) (err error) {
 	if m.docker == nil || m.ready == nil {
 		return errors.New("env: manager requires a docker client and readiness check")
+	}
+	if err := validateEnvID(env.ID); err != nil {
+		return err
 	}
 	var cleanups []func(context.Context, Environment) error
 	defer func() {

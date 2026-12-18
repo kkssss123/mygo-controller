@@ -163,3 +163,16 @@ func TestRollbackErrorsAreJoined(t *testing.T) {
 		t.Fatalf("calls = %v, want %v", m.calls, want)
 	}
 }
+
+func TestCreateRejectsInvalidID(t *testing.T) {
+	for _, id := range []string{"", "../etc", "a/b", "ABCDEF", "123-456", "a b"} {
+		m := &mockDocker{}
+		mgr := newTestManager(m, nil)
+		if err := mgr.Create(context.Background(), Environment{ID: id}); err == nil {
+			t.Errorf("id %q: expected error", id)
+		}
+		if len(m.calls) != 0 {
+			t.Errorf("id %q: expected no calls, got %v", id, m.calls)
+		}
+	}
+}
