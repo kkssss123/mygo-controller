@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/containerd/errdefs"
@@ -43,6 +44,11 @@ func NewDocker(cli *client.Client, cfg DockerConfig) (*Docker, error) {
 	if !filepath.IsAbs(cfg.TenantsDir) {
 		return nil, fmt.Errorf("tenants dir must be absolute: %q", cfg.TenantsDir)
 	}
+
+	if err := os.MkdirAll(cfg.TenantsDir, 0o700); err != nil {
+		return nil, fmt.Errorf("create tenants dir: %w", err)
+	}
+
 	return &Docker{
 		cli: cli,
 		cfg: cfg,
@@ -88,6 +94,23 @@ func (d *Docker) RemoveNetwork(ctx context.Context, env Environment) error {
 	return nil
 }
 
+func (d *Docker) ListNetworks(ctx context.Context) ([]Resource, error) {
+	nets, err := d.cli.NetworkList(ctx, client.NetworkListOptions{})
+	if err != nil {
+		return nil, err
+	}
+
+	var out []Resource
+	for _, n := range nets.Items {
+		id := n.Labels["env_id"]
+		if id == "" || n.Name != envResourceName(Environment{ID: id}) {
+			continue
+		}
+		out = append(out, Resource{ID: id, Labels: n.Labels})
+	}
+	return out, nil
+}
+
 func (d *Docker) CreateVolume(_ context.Context, env Environment) error {
 	dir, err := d.stateDir(env)
 	if err != nil {
@@ -105,6 +128,24 @@ func (d *Docker) RemoveVolume(_ context.Context, env Environment) error {
 		return err
 	}
 	return os.RemoveAll(dir)
+}
+
+func (d *Docker) ListVolumes(ctx context.Context) ([]string, error) {
+	dirEntries, err := os.ReadDir(d.cfg.TenantsDir)
+	if err != nil {
+		return nil, err
+	}
+
+	var out []string
+	for _, de := range dirEntries {
+		name := de.Name()
+		if !de.IsDir() || validateEnvID(name) != nil {
+			continue
+		}
+		out = append(out, name)
+	}
+
+	return out, nil
 }
 
 func (d *Docker) CreateContainer(ctx context.Context, env Environment) error {
@@ -192,4 +233,21 @@ func (d *Docker) ContainerAddr(ctx context.Context, env Environment) (string, er
 		return "", fmt.Errorf("container %s has no IP on network %s", name, name)
 	}
 	return net.JoinHostPort(netSettings.IPAddress.String(), "8080"), nil
+}
+
+func (d *Docker) ListContainers(ctx context.Context) ([]Resource, error) {
+	ctrs, err := d.cli.ContainerList(ctx, client.ContainerListOptions{All: true})
+	if err != nil {
+		return nil, err
+	}
+
+	var out []Resource
+	for _, c := range ctrs.Items {
+		id := c.Labels["env_id"]
+		if id == "" || !slices.Contains(c.Names, "/"+envResourceName(Environment{ID: id})) {
+			continue
+		}
+		out = append(out, Resource{ID: id, Labels: c.Labels})
+	}
+	return out, nil
 }

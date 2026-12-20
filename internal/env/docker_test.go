@@ -14,6 +14,10 @@ func TestNewDockerValidation(t *testing.T) {
 	cli := &client.Client{}
 	absData := t.TempDir()
 	absTenants := t.TempDir()
+	fileAsTenants := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(fileAsTenants, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	tests := []struct {
 		name    string
@@ -50,6 +54,12 @@ func TestNewDockerValidation(t *testing.T) {
 			cfg:     DockerConfig{Image: "mygo:dev", DataDir: absData, TenantsDir: "~/tenants"},
 			wantErr: true,
 		},
+		{
+			name:    "tenants dir is a file",
+			cli:     cli,
+			cfg:     DockerConfig{Image: "mygo:dev", DataDir: absData, TenantsDir: fileAsTenants},
+			wantErr: true,
+		},
 	}
 
 	for _, tc := range tests {
@@ -59,6 +69,35 @@ func TestNewDockerValidation(t *testing.T) {
 				t.Fatalf("NewDocker() err = %v, wantErr = %v", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestNewDockerCreatesTenantsDir(t *testing.T) {
+	cli := &client.Client{}
+	absData := t.TempDir()
+	missingTenants := filepath.Join(t.TempDir(), "tenants")
+
+	if _, err := NewDocker(cli, DockerConfig{
+		Image:      "mygo:dev",
+		DataDir:    absData,
+		TenantsDir: missingTenants,
+	}); err != nil {
+		t.Fatalf("NewDocker() unexpected err: %v", err)
+	}
+
+	info, err := os.Stat(missingTenants)
+	if err != nil {
+		t.Fatalf("TenantsDir was not created: %v", err)
+	}
+	if !info.IsDir() {
+		t.Fatalf("TenantsDir is not a directory")
+	}
+	wantPerm := os.FileMode(0o700)
+	if runtime.GOOS == "windows" {
+		wantPerm = 0o777
+	}
+	if perm := info.Mode().Perm(); perm != wantPerm {
+		t.Fatalf("TenantsDir perm = %o, want %o", perm, wantPerm)
 	}
 }
 

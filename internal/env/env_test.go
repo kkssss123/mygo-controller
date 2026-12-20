@@ -3,7 +3,9 @@ package env
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -14,6 +16,24 @@ type mockDocker struct {
 	ctxErrs     map[string]error
 	hasDeadline map[string]bool
 	cancel      context.CancelFunc
+
+	networks   []Resource
+	volumes    []string
+	containers []Resource
+
+	removals []string
+	failIDs  map[string]error
+	listErr map[string]error
+}
+
+func (m *mockDocker) recRemove(ctx context.Context, name string, env Environment) error {
+	key := name + ":" + env.ID
+	m.removals = append(m.removals, key)
+	if err, ok := m.failIDs[key]; ok {
+		m.calls = append(m.calls, name)
+		return err
+	}
+	return m.rec(ctx, name)
 }
 
 func (m *mockDocker) rec(ctx context.Context, name string) error {
@@ -35,14 +55,14 @@ func (m *mockDocker) rec(ctx context.Context, name string) error {
 func (m *mockDocker) CreateNetwork(ctx context.Context, _ Environment) error {
 	return m.rec(ctx, "CreateNetwork")
 }
-func (m *mockDocker) RemoveNetwork(ctx context.Context, _ Environment) error {
-	return m.rec(ctx, "RemoveNetwork")
+func (m *mockDocker) RemoveNetwork(ctx context.Context, env Environment) error {
+	return m.recRemove(ctx, "RemoveNetwork", env)
 }
 func (m *mockDocker) CreateVolume(ctx context.Context, _ Environment) error {
 	return m.rec(ctx, "CreateVolume")
 }
-func (m *mockDocker) RemoveVolume(ctx context.Context, _ Environment) error {
-	return m.rec(ctx, "RemoveVolume")
+func (m *mockDocker) RemoveVolume(ctx context.Context, env Environment) error {
+	return m.recRemove(ctx, "RemoveVolume", env)
 }
 func (m *mockDocker) CreateContainer(ctx context.Context, _ Environment) error {
 	return m.rec(ctx, "CreateContainer")
@@ -50,11 +70,29 @@ func (m *mockDocker) CreateContainer(ctx context.Context, _ Environment) error {
 func (m *mockDocker) StartContainer(ctx context.Context, _ Environment) error {
 	return m.rec(ctx, "StartContainer")
 }
-func (m *mockDocker) RemoveContainer(ctx context.Context, _ Environment) error {
-	return m.rec(ctx, "RemoveContainer")
+func (m *mockDocker) RemoveContainer(ctx context.Context, env Environment) error {
+	return m.recRemove(ctx, "RemoveContainer", env)
 }
 func (m *mockDocker) ContainerAddr(context.Context, Environment) (string, error) {
 	return "127.0.0.1:0", nil
+}
+func (m *mockDocker) ListNetworks(ctx context.Context) ([]Resource, error) {
+	if err := m.listErr["ListNetworks"]; err != nil {
+		return nil, err
+	}
+	return m.networks, nil
+}
+func (m *mockDocker) ListVolumes(ctx context.Context) ([]string, error) {
+	if err := m.listErr["ListVolumes"]; err != nil {
+		return nil, err
+	}
+	return m.volumes, nil
+}
+func (m *mockDocker) ListContainers(ctx context.Context) ([]Resource, error) {
+	if err := m.listErr["ListContainers"]; err != nil {
+		return nil, err
+	}
+	return m.containers, nil
 }
 
 func newTestManager(m *mockDocker, readyErr error) *Manager {
@@ -174,5 +212,217 @@ func TestCreateRejectsInvalidID(t *testing.T) {
 		if len(m.calls) != 0 {
 			t.Errorf("id %q: expected no calls, got %v", id, m.calls)
 		}
+	}
+}
+
+func recoverLabels(id string, expires time.Time) map[string]string {
+	return envLabels(Environment{
+		ID:         id,
+		CreatedAt:  time.Now().Add(-time.Hour),
+		ExpiresAt:  expires,
+		CookieHash: "hash-" + id,
+	})
+}
+
+func withLabels(labels map[string]string, edit func(map[string]string)) map[string]string {
+	out := make(map[string]string, len(labels))
+	maps.Copy(out, labels)
+	edit(out)
+	return out
+}
+
+func removalsFor(removals []string, id string) []string {
+	var out []string
+	for _, r := range removals {
+		if strings.HasSuffix(r, ":"+id) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func addFullEnv(m *mockDocker, id string, labels map[string]string) {
+	m.containers = append(m.containers, Resource{ID: id, Labels: labels})
+	m.networks = append(m.networks, Resource{ID: id, Labels: labels})
+	m.volumes = append(m.volumes, id)
+}
+
+func TestRecoverRestoresValidEnvironment(t *testing.T) {
+	m := &mockDocker{}
+	expires := time.Now().Add(time.Hour)
+	addFullEnv(m, "abc123", recoverLabels("abc123", expires))
+	mgr := newTestManager(m, nil)
+
+	if err := mgr.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.removals) != 0 {
+		t.Fatalf("unexpected removals: %v", m.removals)
+	}
+	got, ok := mgr.envs["abc123"]
+	if !ok || len(mgr.envs) != 1 {
+		t.Fatalf("envs = %v", mgr.envs)
+	}
+	if got.CookieHash != "hash-abc123" || !got.ExpiresAt.Equal(expires.Truncate(time.Second)) {
+		t.Fatalf("restored env = %+v", got)
+	}
+}
+
+func TestRecoverRemovesExpiredEnvironment(t *testing.T) {
+	m := &mockDocker{}
+	addFullEnv(m, "abc123", recoverLabels("abc123", time.Now().Add(-time.Minute)))
+	mgr := newTestManager(m, nil)
+
+	if err := mgr.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(mgr.envs) != 0 {
+		t.Fatalf("envs = %v", mgr.envs)
+	}
+	want := []string{"RemoveContainer:abc123", "RemoveVolume:abc123", "RemoveNetwork:abc123"}
+	if !slices.Equal(m.removals, want) {
+		t.Fatalf("removals = %v, want %v", m.removals, want)
+	}
+}
+
+func TestRecoverRemovesIncompleteAndOrphanResources(t *testing.T) {
+	const id = "abc123"
+	valid := recoverLabels(id, time.Now().Add(time.Hour))
+	net := []Resource{{ID: id, Labels: valid}}
+	vol := []string{id}
+	ctr := []Resource{{ID: id, Labels: valid}}
+
+	tests := []struct {
+		name       string
+		networks   []Resource
+		volumes    []string
+		containers []Resource
+		want       []string
+	}{
+		{"network only", net, nil, nil,
+			[]string{"RemoveNetwork:" + id}},
+		{"volume only", nil, vol, nil,
+			[]string{"RemoveVolume:" + id}},
+		{"container only", nil, nil, ctr,
+			[]string{"RemoveContainer:" + id}},
+		{"network and volume without container", net, vol, nil,
+			[]string{"RemoveVolume:" + id, "RemoveNetwork:" + id}},
+		{"container without volume", net, nil, ctr,
+			[]string{"RemoveContainer:" + id, "RemoveNetwork:" + id}},
+		{"container without network", nil, vol, ctr,
+			[]string{"RemoveContainer:" + id, "RemoveVolume:" + id}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &mockDocker{containers: tt.containers, networks: tt.networks, volumes: tt.volumes}
+			mgr := newTestManager(m, nil)
+			if err := mgr.Recover(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(mgr.envs) != 0 {
+				t.Fatalf("envs = %v", mgr.envs)
+			}
+			if !slices.Equal(m.removals, tt.want) {
+				t.Fatalf("removals = %v, want %v", m.removals, tt.want)
+			}
+		})
+	}
+}
+
+func TestRecoverRemovesInvalidLabels(t *testing.T) {
+	const id = "abc123"
+	valid := recoverLabels(id, time.Now().Add(time.Hour))
+	tests := []struct {
+		name string
+		edit func(map[string]string)
+	}{
+		{"missing env_id", func(l map[string]string) { delete(l, "env_id") }},
+		{"env_id mismatch", func(l map[string]string) { l["env_id"] = "def456" }},
+		{"invalid created_at", func(l map[string]string) { l["created_at"] = "2026/01/02 03:04:05" }},
+		{"invalid expires_at", func(l map[string]string) { l["expires_at"] = "tomorrow" }},
+		{"missing cookie_hash", func(l map[string]string) { delete(l, "cookie_hash") }},
+		{"empty cookie_hash", func(l map[string]string) { l["cookie_hash"] = "" }},
+		{"no labels", func(l map[string]string) { clear(l) }},
+	}
+	
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &mockDocker{}
+			addFullEnv(m, id, withLabels(valid, tt.edit))
+			mgr := newTestManager(m, nil)
+			if err := mgr.Recover(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if len(mgr.envs) != 0 {
+				t.Fatalf("envs = %v", mgr.envs)
+			}
+			want := []string{"RemoveContainer:" + id, "RemoveVolume:" + id, "RemoveNetwork:" + id}
+			if !slices.Equal(m.removals, want) {
+				t.Fatalf("removals = %v, want %v", m.removals, want)
+			}
+		})
+	}
+}
+
+func TestRecoverIgnoresInvalidIDs(t *testing.T) {
+	expired := time.Now().Add(-time.Hour)
+	m := &mockDocker{}
+	for _, id := range []string{"../", "ABC123", "abc-123", "a/b", ""} {
+		addFullEnv(m, id, recoverLabels(id, expired))
+	}
+	mgr := newTestManager(m, nil)
+	if err := mgr.Recover(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.removals) != 0 || len(mgr.envs) != 0 {
+		t.Fatalf("removals = %v, envs = %v", m.removals, mgr.envs)
+	}
+}
+
+func TestRecoverContinuesAfterRemovalErrors(t *testing.T) {
+	boom := errors.New("container busy")
+	expired := time.Now().Add(-time.Hour)
+	m := &mockDocker{failIDs: map[string]error{"RemoveContainer:aa11": boom}}
+	addFullEnv(m, "aa11", recoverLabels("aa11", expired))
+	addFullEnv(m, "bb22", recoverLabels("bb22", expired))
+	addFullEnv(m, "cc33", recoverLabels("cc33", time.Now().Add(time.Hour)))
+	mgr := newTestManager(m, nil)
+
+	err := mgr.Recover(context.Background())
+	if !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want %v", err, boom)
+	}
+	
+	for _, id := range []string{"aa11", "bb22"} {
+		want := []string{"RemoveContainer:" + id, "RemoveVolume:" + id, "RemoveNetwork:" + id}
+		if got := removalsFor(m.removals, id); !slices.Equal(got, want) {
+			t.Fatalf("removals for %s = %v, want %v", id, got, want)
+		}
+	}
+	if got := removalsFor(m.removals, "cc33"); len(got) != 0 {
+		t.Fatalf("valid env was touched: %v", got)
+	}
+	if _, ok := mgr.envs["cc33"]; !ok || len(mgr.envs) != 1 {
+		t.Fatalf("envs = %v", mgr.envs)
+	}
+}
+
+func TestRecoverListFailureRemovesNothing(t *testing.T) {
+	for _, name := range []string{"ListContainers", "ListNetworks", "ListVolumes"} {
+		t.Run(name, func(t *testing.T) {
+			boom := errors.New(name + " failed")
+			m := &mockDocker{listErr: map[string]error{name: boom}}
+			addFullEnv(m, "abc123", recoverLabels("abc123", time.Now().Add(-time.Hour)))
+			mgr := newTestManager(m, nil)
+
+			err := mgr.Recover(context.Background())
+			if !errors.Is(err, boom) {
+				t.Fatalf("err = %v, want %v", err, boom)
+			}
+			if len(m.removals) != 0 || len(mgr.envs) != 0 {
+				t.Fatalf("removals = %v, envs = %v", m.removals, mgr.envs)
+			}
+		})
 	}
 }

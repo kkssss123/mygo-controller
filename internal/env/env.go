@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -25,17 +27,25 @@ func validateEnvID(id string) error {
 	return nil
 }
 
+type Resource struct {
+	ID     string
+	Labels map[string]string
+}
+
 type DockerClient interface {
 	CreateNetwork(ctx context.Context, env Environment) error
 	RemoveNetwork(ctx context.Context, env Environment) error
+	ListNetworks(ctx context.Context) ([]Resource, error)
 
 	CreateVolume(ctx context.Context, env Environment) error
 	RemoveVolume(ctx context.Context, env Environment) error
+	ListVolumes(ctx context.Context) ([]string, error)
 
 	CreateContainer(ctx context.Context, env Environment) error
 	StartContainer(ctx context.Context, env Environment) error
 	RemoveContainer(ctx context.Context, env Environment) error
 	ContainerAddr(ctx context.Context, env Environment) (string, error)
+	ListContainers(ctx context.Context) ([]Resource, error)
 }
 
 // ReadinessFunc blocks until the environment's MyGo container is ready,
@@ -45,13 +55,20 @@ type ReadinessFunc func(ctx context.Context, env Environment) error
 const defaultRollbackTimeout = 10 * time.Second
 
 type Manager struct {
+	mu              sync.Mutex
 	docker          DockerClient
+	envs            map[string]Environment
 	ready           ReadinessFunc
 	rollbackTimeout time.Duration
 }
 
 func NewManager(docker DockerClient, ready ReadinessFunc) *Manager {
-	return &Manager{docker: docker, ready: ready, rollbackTimeout: defaultRollbackTimeout}
+	return &Manager{
+		docker:          docker,
+		envs:            make(map[string]Environment),
+		ready:           ready,
+		rollbackTimeout: defaultRollbackTimeout,
+	}
 }
 
 func (m *Manager) Create(ctx context.Context, env Environment) (err error) {
@@ -97,5 +114,115 @@ func (m *Manager) Create(ctx context.Context, env Environment) (err error) {
 	if err = m.ready(ctx, env); err != nil {
 		return fmt.Errorf("readiness check: %w", err)
 	}
+
+	m.mu.Lock()
+	m.envs[env.ID] = env
+	m.mu.Unlock()
 	return nil
+}
+
+func (m *Manager) Recover(ctx context.Context) error {
+	if m.docker == nil {
+		return errors.New("env: manager requires a docker client")
+	}
+
+	containers, err := m.docker.ListContainers(ctx)
+	if err != nil {
+		return fmt.Errorf("list containers: %w", err)
+	}
+	networks, err := m.docker.ListNetworks(ctx)
+	if err != nil {
+		return fmt.Errorf("list networks: %w", err)
+	}
+	volumes, err := m.docker.ListVolumes(ctx)
+	if err != nil {
+		return fmt.Errorf("list volumes: %w", err)
+	}
+
+	type group struct {
+		container *Resource
+		network   bool
+		volume    bool
+	}
+	groups := make(map[string]*group)
+	get := func(id string) *group {
+		if validateEnvID(id) != nil {
+			return nil
+		}
+		if groups[id] == nil {
+			groups[id] = &group{}
+		}
+		return groups[id]
+	}
+	for i := range containers {
+		if g := get(containers[i].ID); g != nil {
+			g.container = &containers[i]
+		}
+	}
+	for _, n := range networks {
+		if g := get(n.ID); g != nil {
+			g.network = true
+		}
+	}
+	for _, id := range volumes {
+		if g := get(id); g != nil {
+			g.volume = true
+		}
+	}
+
+	now := time.Now()
+	restored := make(map[string]Environment)
+	var errs []error
+
+	for id, g := range groups {
+		if g.container != nil && g.network && g.volume {
+			env, err := parseEnvLabels(id, g.container.Labels)
+			if err == nil && now.Before(env.ExpiresAt) {
+				restored[id] = env
+				continue
+			}
+		}
+
+		target := Environment{ID: id}
+		if g.container != nil {
+			if err := m.docker.RemoveContainer(ctx, target); err != nil {
+				errs = append(errs, fmt.Errorf("remove container %s: %w", id, err))
+			}
+		}
+		if g.volume {
+			if err := m.docker.RemoveVolume(ctx, target); err != nil {
+				errs = append(errs, fmt.Errorf("remove volume %s: %w", id, err))
+			}
+		}
+		if g.network {
+			if err := m.docker.RemoveNetwork(ctx, target); err != nil {
+				errs = append(errs, fmt.Errorf("remove network %s: %w", id, err))
+			}
+		}
+	}
+
+	m.mu.Lock()
+	maps.Copy(m.envs, restored)
+	m.mu.Unlock()
+
+	return errors.Join(errs...)
+}
+
+func parseEnvLabels(wantID string, labels map[string]string) (Environment, error) {
+	id, cookie := labels["env_id"], labels["cookie_hash"]
+	if id == "" || cookie == "" {
+		return Environment{}, errors.New("missing env_id or cookie_hash label")
+	}
+	if id != wantID {
+		return Environment{}, fmt.Errorf("env_id label %q does not match %q", id, wantID)
+	}
+	created, err := time.Parse(time.RFC3339, labels["created_at"])
+	if err != nil {
+		return Environment{}, fmt.Errorf("created_at label: %w", err)
+	}
+	expires, err := time.Parse(time.RFC3339, labels["expires_at"])
+	if err != nil {
+		return Environment{}, fmt.Errorf("expires_at label: %w", err)
+	}
+	return Environment{ID: id, CreatedAt: created, ExpiresAt: expires, CookieHash: cookie}, nil
 }
