@@ -8,8 +8,8 @@ import (
 )
 
 var envKeys = []string{
-	"ENTRY_PATH", "HMAC_KEY", "MAX_ENVIRONMENTS",
-	"PER_IP_LIMIT", "PER_IP_WINDOW", "GLOBAL_LIMIT", "GLOBAL_WINDOW",
+	"MCTR_ENTRY_PATH", "MCTR_HMAC_KEY", "MCTR_MAX_ENVIRONMENTS",
+	"MCTR_PER_IP_LIMIT", "MCTR_PER_IP_WINDOW", "MCTR_GLOBAL_LIMIT", "MCTR_GLOBAL_WINDOW",
 }
 
 func setEnv(t *testing.T, env map[string]string) {
@@ -34,8 +34,8 @@ func TestLoad(t *testing.T) {
 		{
 			name: "prod defaults",
 			env: map[string]string{
-				"ENTRY_PATH": "/demo",
-				"HMAC_KEY":   "secret-key",
+				"MCTR_ENTRY_PATH": "/demo",
+				"MCTR_HMAC_KEY":   "secret-key",
 			},
 			dev: false,
 			want: config.Config{
@@ -51,7 +51,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "dev allows root entry path and empty hmac key",
 			env: map[string]string{
-				"ENTRY_PATH": "/",
+				"MCTR_ENTRY_PATH": "/",
 			},
 			dev: true,
 			want: config.Config{
@@ -67,13 +67,13 @@ func TestLoad(t *testing.T) {
 		{
 			name: "override all limits",
 			env: map[string]string{
-				"ENTRY_PATH":       " /custom-demo ",
-				"HMAC_KEY":         " another-secret ",
-				"MAX_ENVIRONMENTS": "50",
-				"PER_IP_LIMIT":     "10",
-				"PER_IP_WINDOW":    "30m",
-				"GLOBAL_LIMIT":     "20",
-				"GLOBAL_WINDOW":    "2m",
+				"MCTR_ENTRY_PATH":       " /custom-demo ",
+				"MCTR_HMAC_KEY":         " another-secret ",
+				"MCTR_MAX_ENVIRONMENTS": "50",
+				"MCTR_PER_IP_LIMIT":     "10",
+				"MCTR_PER_IP_WINDOW":    "30m",
+				"MCTR_GLOBAL_LIMIT":     "20",
+				"MCTR_GLOBAL_WINDOW":    "2m",
 			},
 			dev: false,
 			want: config.Config{
@@ -88,7 +88,7 @@ func TestLoad(t *testing.T) {
 		},
 		{
 			name:    "missing entry path",
-			env:     map[string]string{"HMAC_KEY": "secret-key"},
+			env:     map[string]string{"MCTR_HMAC_KEY": "secret-key"},
 			dev:     false,
 			wantErr: true,
 		},
@@ -101,8 +101,8 @@ func TestLoad(t *testing.T) {
 		{
 			name: "entry path without leading slash",
 			env: map[string]string{
-				"ENTRY_PATH": "demo",
-				"HMAC_KEY":   "secret-key",
+				"MCTR_ENTRY_PATH": "demo",
+				"MCTR_HMAC_KEY":   "secret-key",
 			},
 			dev:     false,
 			wantErr: true,
@@ -110,8 +110,8 @@ func TestLoad(t *testing.T) {
 		{
 			name: "prod rejects root entry path",
 			env: map[string]string{
-				"ENTRY_PATH": "/",
-				"HMAC_KEY":   "secret-key",
+				"MCTR_ENTRY_PATH": "/",
+				"MCTR_HMAC_KEY":   "secret-key",
 			},
 			dev:     false,
 			wantErr: true,
@@ -119,7 +119,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "prod rejects missing hmac key",
 			env: map[string]string{
-				"ENTRY_PATH": "/demo",
+				"MCTR_ENTRY_PATH": "/demo",
 			},
 			dev:     false,
 			wantErr: true,
@@ -127,9 +127,9 @@ func TestLoad(t *testing.T) {
 		{
 			name: "invalid max environments",
 			env: map[string]string{
-				"ENTRY_PATH":       "/demo",
-				"HMAC_KEY":         "secret-key",
-				"MAX_ENVIRONMENTS": "abc",
+				"MCTR_ENTRY_PATH":       "/demo",
+				"MCTR_HMAC_KEY":         "secret-key",
+				"MCTR_MAX_ENVIRONMENTS": "abc",
 			},
 			dev:     false,
 			wantErr: true,
@@ -137,9 +137,9 @@ func TestLoad(t *testing.T) {
 		{
 			name: "zero max environments",
 			env: map[string]string{
-				"ENTRY_PATH":       "/demo",
-				"HMAC_KEY":         "secret-key",
-				"MAX_ENVIRONMENTS": "0",
+				"MCTR_ENTRY_PATH":       "/demo",
+				"MCTR_HMAC_KEY":         "secret-key",
+				"MCTR_MAX_ENVIRONMENTS": "0",
 			},
 			dev:     false,
 			wantErr: true,
@@ -147,9 +147,9 @@ func TestLoad(t *testing.T) {
 		{
 			name: "negative per ip limit",
 			env: map[string]string{
-				"ENTRY_PATH":   "/demo",
-				"HMAC_KEY":     "secret-key",
-				"PER_IP_LIMIT": "-1",
+				"MCTR_ENTRY_PATH":   "/demo",
+				"MCTR_HMAC_KEY":     "secret-key",
+				"MCTR_PER_IP_LIMIT": "-1",
 			},
 			dev:     false,
 			wantErr: true,
@@ -157,9 +157,9 @@ func TestLoad(t *testing.T) {
 		{
 			name: "invalid per ip window",
 			env: map[string]string{
-				"ENTRY_PATH":    "/demo",
-				"HMAC_KEY":      "secret-key",
-				"PER_IP_WINDOW": "1hour",
+				"MCTR_ENTRY_PATH":    "/demo",
+				"MCTR_HMAC_KEY":      "secret-key",
+				"MCTR_PER_IP_WINDOW": "1hour",
 			},
 			dev:     false,
 			wantErr: true,
@@ -167,9 +167,9 @@ func TestLoad(t *testing.T) {
 		{
 			name: "zero global limit",
 			env: map[string]string{
-				"ENTRY_PATH":   "/demo",
-				"HMAC_KEY":     "secret-key",
-				"GLOBAL_LIMIT": "0",
+				"MCTR_ENTRY_PATH":   "/demo",
+				"MCTR_HMAC_KEY":     "secret-key",
+				"MCTR_GLOBAL_LIMIT": "0",
 			},
 			dev:     false,
 			wantErr: true,
@@ -177,9 +177,9 @@ func TestLoad(t *testing.T) {
 		{
 			name: "negative global window",
 			env: map[string]string{
-				"ENTRY_PATH":    "/demo",
-				"HMAC_KEY":      "secret-key",
-				"GLOBAL_WINDOW": "-5s",
+				"MCTR_ENTRY_PATH":    "/demo",
+				"MCTR_HMAC_KEY":      "secret-key",
+				"MCTR_GLOBAL_WINDOW": "-5s",
 			},
 			dev:     false,
 			wantErr: true,

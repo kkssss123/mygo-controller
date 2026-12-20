@@ -30,36 +30,36 @@ type Config struct {
 func Load(dev bool) (Config, error) {
 	var cfg Config
 
-	cfg.EntryPath = strings.TrimSpace(os.Getenv("ENTRY_PATH"))
+	cfg.EntryPath = strings.TrimSpace(os.Getenv("MCTR_ENTRY_PATH"))
 	if cfg.EntryPath == "" {
-		return Config{}, errors.New("ENTRY_PATH must not be empty")
+		return Config{}, errors.New("MCTR_ENTRY_PATH must not be empty")
 	}
 	if !strings.HasPrefix(cfg.EntryPath, "/") {
-		return Config{}, errors.New("ENTRY_PATH must start with /")
+		return Config{}, errors.New("MCTR_ENTRY_PATH must start with /")
 	}
 	if !dev && cfg.EntryPath == "/" {
-		return Config{}, errors.New("ENTRY_PATH must not be /")
+		return Config{}, errors.New("MCTR_ENTRY_PATH must not be /")
 	}
 
-	cfg.HMACKey = strings.TrimSpace(os.Getenv("HMAC_KEY"))
+	cfg.HMACKey = strings.TrimSpace(os.Getenv("MCTR_HMAC_KEY"))
 	if !dev && cfg.HMACKey == "" {
-		return Config{}, errors.New("HMAC_KEY must not be empty")
+		return Config{}, errors.New("MCTR_HMAC_KEY must not be empty")
 	}
 
 	var err error
-	if cfg.MaxEnvironments, err = parsePositive("MAX_ENVIRONMENTS", DefaultMaxEnvironments, strconv.Atoi); err != nil {
+	if cfg.MaxEnvironments, err = parsePositive("MCTR_MAX_ENVIRONMENTS", DefaultMaxEnvironments, strconv.Atoi); err != nil {
 		return Config{}, err
 	}
-	if cfg.PerIPLimit, err = parsePositive("PER_IP_LIMIT", DefaultPerIPLimit, strconv.Atoi); err != nil {
+	if cfg.PerIPLimit, err = parsePositive("MCTR_PER_IP_LIMIT", DefaultPerIPLimit, strconv.Atoi); err != nil {
 		return Config{}, err
 	}
-	if cfg.PerIPWindow, err = parsePositive("PER_IP_WINDOW", DefaultPerIPWindow, time.ParseDuration); err != nil {
+	if cfg.PerIPWindow, err = parsePositive("MCTR_PER_IP_WINDOW", DefaultPerIPWindow, time.ParseDuration); err != nil {
 		return Config{}, err
 	}
-	if cfg.GlobalLimit, err = parsePositive("GLOBAL_LIMIT", DefaultGlobalLimit, strconv.Atoi); err != nil {
+	if cfg.GlobalLimit, err = parsePositive("MCTR_GLOBAL_LIMIT", DefaultGlobalLimit, strconv.Atoi); err != nil {
 		return Config{}, err
 	}
-	if cfg.GlobalWindow, err = parsePositive("GLOBAL_WINDOW", DefaultGlobalWindow, time.ParseDuration); err != nil {
+	if cfg.GlobalWindow, err = parsePositive("MCTR_GLOBAL_WINDOW", DefaultGlobalWindow, time.ParseDuration); err != nil {
 		return Config{}, err
 	}
 
