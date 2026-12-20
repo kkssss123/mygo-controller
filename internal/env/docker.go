@@ -36,13 +36,13 @@ func NewDocker(cli *client.Client, cfg DockerConfig) (*Docker, error) {
 		return nil, fmt.Errorf("docker client is required")
 	}
 	if cfg.Image == "" {
-		return nil, fmt.Errorf("image is required")
+		return nil, fmt.Errorf("image is required (check MCTR_DOCKER_IMAGE)")
 	}
 	if !filepath.IsAbs(cfg.DataDir) {
-		return nil, fmt.Errorf("data dir must be absolute: %q", cfg.DataDir)
+		return nil, fmt.Errorf("data dir must be absolute: %q (check MCTR_DATA_DIR)", cfg.DataDir)
 	}
 	if !filepath.IsAbs(cfg.TenantsDir) {
-		return nil, fmt.Errorf("tenants dir must be absolute: %q", cfg.TenantsDir)
+		return nil, fmt.Errorf("tenants dir must be absolute: %q (check MCTR_TENANTS_DIR)", cfg.TenantsDir)
 	}
 
 	if err := os.MkdirAll(cfg.TenantsDir, 0o700); err != nil {
@@ -111,7 +111,10 @@ func (d *Docker) ListNetworks(ctx context.Context) ([]Resource, error) {
 	return out, nil
 }
 
-func (d *Docker) CreateVolume(_ context.Context, env Environment) error {
+func (d *Docker) CreateVolume(ctx context.Context, env Environment) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	dir, err := d.stateDir(env)
 	if err != nil {
 		return err
@@ -122,7 +125,10 @@ func (d *Docker) CreateVolume(_ context.Context, env Environment) error {
 	return os.Chmod(dir, 0o700)
 }
 
-func (d *Docker) RemoveVolume(_ context.Context, env Environment) error {
+func (d *Docker) RemoveVolume(ctx context.Context, env Environment) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	dir, err := d.stateDir(env)
 	if err != nil {
 		return err

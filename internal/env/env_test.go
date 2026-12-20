@@ -23,7 +23,7 @@ type mockDocker struct {
 
 	removals []string
 	failIDs  map[string]error
-	listErr map[string]error
+	listErr  map[string]error
 }
 
 func (m *mockDocker) recRemove(ctx context.Context, name string, env Environment) error {
@@ -31,6 +31,10 @@ func (m *mockDocker) recRemove(ctx context.Context, name string, env Environment
 	m.removals = append(m.removals, key)
 	if err, ok := m.failIDs[key]; ok {
 		m.calls = append(m.calls, name)
+		if errors.Is(err, context.Canceled) && m.cancel != nil {
+			m.cancel()
+			return nil
+		}
 		return err
 	}
 	return m.rec(ctx, name)
@@ -345,7 +349,7 @@ func TestRecoverRemovesInvalidLabels(t *testing.T) {
 		{"empty cookie_hash", func(l map[string]string) { l["cookie_hash"] = "" }},
 		{"no labels", func(l map[string]string) { clear(l) }},
 	}
-	
+
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			m := &mockDocker{}
@@ -393,7 +397,7 @@ func TestRecoverContinuesAfterRemovalErrors(t *testing.T) {
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want %v", err, boom)
 	}
-	
+
 	for _, id := range []string{"aa11", "bb22"} {
 		want := []string{"RemoveContainer:" + id, "RemoveVolume:" + id, "RemoveNetwork:" + id}
 		if got := removalsFor(m.removals, id); !slices.Equal(got, want) {
@@ -424,5 +428,32 @@ func TestRecoverListFailureRemovesNothing(t *testing.T) {
 				t.Fatalf("removals = %v, envs = %v", m.removals, mgr.envs)
 			}
 		})
+	}
+}
+
+func TestRecoverStopsAfterCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	expired := time.Now().Add(-time.Hour)
+	m := &mockDocker{
+		cancel: cancel,
+		failIDs: map[string]error{
+			"RemoveNetwork:aa11": context.Canceled,
+			"RemoveNetwork:bb22": context.Canceled,
+		},
+	}
+	addFullEnv(m, "aa11", recoverLabels("aa11", expired))
+	addFullEnv(m, "bb22", recoverLabels("bb22", expired))
+	addFullEnv(m, "cc33", recoverLabels("cc33", time.Now().Add(time.Hour)))
+	mgr := newTestManager(m, nil)
+
+	err := mgr.Recover(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want %v", err, context.Canceled)
+	}
+	if len(m.removals) != 3 {
+		t.Fatalf("removals = %v, want exactly 1 env (3 calls) before break", m.removals)
+	}
+	if got := removalsFor(m.removals, "cc33"); len(got) != 0 {
+		t.Fatalf("valid env was touched: %v", got)
 	}
 }

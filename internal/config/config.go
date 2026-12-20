@@ -25,6 +25,11 @@ type Config struct {
 	PerIPWindow     time.Duration
 	GlobalLimit     int
 	GlobalWindow    time.Duration
+	TrustedProxies  string
+	Image           string
+	User            string
+	DataDir         string
+	TenantsDir      string
 }
 
 func Load(dev bool) (Config, error) {
@@ -63,6 +68,11 @@ func Load(dev bool) (Config, error) {
 		return Config{}, err
 	}
 
+	cfg.TrustedProxies = strings.TrimSpace(os.Getenv("MCTR_TRUSTED_PROXIES"))
+	cfg.Image = strings.TrimSpace(os.Getenv("MCTR_DOCKER_IMAGE"))
+	cfg.User = strings.TrimSpace(os.Getenv("MCTR_DOCKER_USER"))
+	cfg.DataDir = strings.TrimSpace(os.Getenv("MCTR_DATA_DIR"))
+	cfg.TenantsDir = strings.TrimSpace(os.Getenv("MCTR_TENANTS_DIR"))
 	return cfg, nil
 }
 

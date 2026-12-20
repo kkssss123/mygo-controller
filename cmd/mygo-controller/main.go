@@ -13,26 +13,123 @@ import (
 	"time"
 
 	"github.com/kkssss123/mygo-controller/internal/config"
+	"github.com/kkssss123/mygo-controller/internal/env"
+	"github.com/moby/moby/client"
 )
 
 const DefaultAddr = ":8080"
 
 func main() {
-	if err := run(os.Args[1:], DefaultAddr); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := run(ctx, stop, os.Args[1:], DefaultAddr); err != nil {
 		log.Fatalf("server exited with error: %v", err)
 	}
 }
 
-func run(args []string, addr string) error {
+func run(ctx context.Context, stop context.CancelFunc, args []string, addr string) error {
 	dev := len(args) > 0 && args[0] == "dev"
 	cfg, err := config.Load(dev)
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
 	}
 
-	mux := http.NewServeMux()
+	mgr, err := buildManager(cfg)
+	if err != nil {
+		return fmt.Errorf("build manager: %w", err)
+	}
+	rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	err = mgr.Recover(rctx)
+	cancel()
+	if err != nil {
+		return fmt.Errorf("recover: %w", err)
+	}
 
-	srv := &http.Server{
+	srv := buildServer(addr, cfg, mgr)
+
+	lc := net.ListenConfig{
+		KeepAlive: 30 * time.Second,
+	}
+	rawLn, err := lc.Listen(ctx, "tcp", srv.Addr)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", srv.Addr, err)
+	}
+	return serveAndWait(ctx, stop, cfg, srv, rawLn)
+}
+
+func buildManager(cfg config.Config) (*env.Manager, error) {
+	cli, err := client.New(client.FromEnv)
+	if err != nil {
+		return nil, fmt.Errorf("init docker client: %w", err)
+	}
+	d, err := env.NewDocker(cli, env.DockerConfig{
+		Image:          cfg.Image,
+		User:           cfg.User,
+		DataDir:        cfg.DataDir,
+		TenantsDir:     cfg.TenantsDir,
+		TrustedProxies: cfg.TrustedProxies,
+		// Temporary values; adjust depending on server workload.
+		MemoryBytes: 128 << 20,
+		NanoCPUs:    500_000_000,
+		PidsLimit:   64,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("init docker adapter: %w", err)
+	}
+	return env.NewManager(d, waitReady(d)), nil
+}
+
+func waitReady(d *env.Docker) env.ReadinessFunc {
+	httpClient := &http.Client{Timeout: 2 * time.Second}
+	return func(ctx context.Context, target env.Environment) error {
+		ticker := time.NewTicker(300 * time.Millisecond)
+		defer ticker.Stop()
+
+		var lastErr error
+		for {
+			addr, err := d.ContainerAddr(ctx, target)
+			if err == nil {
+				err = checkHealth(ctx, httpClient, addr)
+			}
+			if err == nil {
+				return nil
+			}
+			lastErr = err
+
+			select {
+			case <-ctx.Done():
+				return fmt.Errorf("readiness timeout (%w): %v", ctx.Err(), lastErr)
+			case <-ticker.C:
+			}
+		}
+	}
+}
+
+func checkHealth(ctx context.Context, httpClient *http.Client, addr string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/healthz", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("status %d", resp.StatusCode)
+	}
+	return nil
+}
+
+func buildServer(addr string, cfg config.Config, mgr *env.Manager) *http.Server {
+	mux := http.NewServeMux()
+	_, _ = cfg, mgr
+
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
+
+	return &http.Server{
 		Addr:              addr,
 		Handler:           mux,
 		ReadTimeout:       15 * time.Second,
@@ -40,19 +137,6 @@ func run(args []string, addr string) error {
 		WriteTimeout:      0,
 		IdleTimeout:       60 * time.Second,
 	}
-
-	lc := net.ListenConfig{
-		KeepAlive: 30 * time.Second,
-	}
-	rawLn, err := lc.Listen(context.Background(), "tcp", srv.Addr)
-	if err != nil {
-		return fmt.Errorf("listen on %s: %w", srv.Addr, err)
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	return serveAndWait(ctx, stop, cfg, srv, rawLn)
 }
 
 type deadlineListener struct {

@@ -9,7 +9,9 @@ import (
 
 var envKeys = []string{
 	"MCTR_ENTRY_PATH", "MCTR_HMAC_KEY", "MCTR_MAX_ENVIRONMENTS",
-	"MCTR_PER_IP_LIMIT", "MCTR_PER_IP_WINDOW", "MCTR_GLOBAL_LIMIT", "MCTR_GLOBAL_WINDOW",
+	"MCTR_PER_IP_LIMIT", "MCTR_PER_IP_WINDOW", "MCTR_GLOBAL_LIMIT",
+	"MCTR_GLOBAL_WINDOW", "MCTR_TRUSTED_PROXIES", "MCTR_DOCKER_IMAGE",
+	"MCTR_DOCKER_USER", "MCTR_DATA_DIR", "MCTR_TENANTS_DIR",
 }
 
 func setEnv(t *testing.T, env map[string]string) {
@@ -84,6 +86,33 @@ func TestLoad(t *testing.T) {
 				PerIPWindow:     30 * time.Minute,
 				GlobalLimit:     20,
 				GlobalWindow:    2 * time.Minute,
+			},
+		},
+		{
+			name: "docker settings are trimmed",
+			env: map[string]string{
+				"MCTR_ENTRY_PATH":      "/demo",
+				"MCTR_HMAC_KEY":        "secret-key",
+				"MCTR_DOCKER_IMAGE":    " mygo:v2.0.1-dev ",
+				"MCTR_DOCKER_USER":     " 1001:109 ",
+				"MCTR_DATA_DIR":        " /srv/mygo/data ",
+				"MCTR_TENANTS_DIR":     " /srv/mygo/tenants ",
+				"MCTR_TRUSTED_PROXIES": " 10.0.0.0/8 ",
+			},
+			dev: false,
+			want: config.Config{
+				EntryPath:       "/demo",
+				HMACKey:         "secret-key",
+				MaxEnvironments: config.DefaultMaxEnvironments,
+				PerIPLimit:      config.DefaultPerIPLimit,
+				PerIPWindow:     config.DefaultPerIPWindow,
+				GlobalLimit:     config.DefaultGlobalLimit,
+				GlobalWindow:    config.DefaultGlobalWindow,
+				Image:           "mygo:v2.0.1-dev",
+				User:            "1001:109",
+				DataDir:         "/srv/mygo/data",
+				TenantsDir:      "/srv/mygo/tenants",
+				TrustedProxies:  "10.0.0.0/8",
 			},
 		},
 		{

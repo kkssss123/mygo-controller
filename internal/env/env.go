@@ -175,6 +175,10 @@ func (m *Manager) Recover(ctx context.Context) error {
 	var errs []error
 
 	for id, g := range groups {
+		if err := ctx.Err(); err != nil {
+			break
+		}
+
 		if g.container != nil && g.network && g.volume {
 			env, err := parseEnvLabels(id, g.container.Labels)
 			if err == nil && now.Before(env.ExpiresAt) {
@@ -205,6 +209,9 @@ func (m *Manager) Recover(ctx context.Context) error {
 	maps.Copy(m.envs, restored)
 	m.mu.Unlock()
 
+	if err := ctx.Err(); err != nil {
+		errs = append(errs, err)
+	}
 	return errors.Join(errs...)
 }
 

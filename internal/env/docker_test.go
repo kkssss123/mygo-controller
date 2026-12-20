@@ -2,9 +2,11 @@ package env
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 
 	"github.com/moby/moby/client"
@@ -62,11 +64,11 @@ func TestNewDockerValidation(t *testing.T) {
 		},
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := NewDocker(tc.cli, tc.cfg)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("NewDocker() err = %v, wantErr = %v", err, tc.wantErr)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := NewDocker(tt.cli, tt.cfg)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("NewDocker() err = %v, wantErr = %v", err, tt.wantErr)
 			}
 		})
 	}
@@ -170,5 +172,82 @@ func TestDockerVolumeLifecycle(t *testing.T) {
 
 	if err := d.RemoveVolume(ctx, env); err != nil {
 		t.Fatalf("second RemoveVolume() err: %v", err)
+	}
+}
+
+func TestDockerVolumeContextCanceled(t *testing.T) {
+	tenantsDir := t.TempDir()
+	d, err := NewDocker(&client.Client{}, DockerConfig{
+		Image:      "mygo:dev",
+		DataDir:    t.TempDir(),
+		TenantsDir: tenantsDir,
+	})
+	if err != nil {
+		t.Fatalf("NewDocker() unexpected err: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	env := Environment{ID: "a1b2c3d4"}
+	dir := filepath.Join(tenantsDir, env.ID)
+
+	if err := d.CreateVolume(ctx, env); !errors.Is(err, context.Canceled) {
+		t.Fatalf("CreateVolume() err = %v, want %v", err, context.Canceled)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected dir not to be created, stat err = %v", err)
+	}
+
+	if err := d.CreateVolume(context.Background(), env); err != nil {
+		t.Fatalf("CreateVolume() unexpected err: %v", err)
+	}
+	if err := d.RemoveVolume(ctx, env); !errors.Is(err, context.Canceled) {
+		t.Fatalf("RemoveVolume() err = %v, want %v", err, context.Canceled)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Fatalf("expected dir to still exist, stat err = %v", err)
+	}
+}
+
+func TestDockerListVolumes(t *testing.T) {
+	tenantsDir := t.TempDir()
+	d, err := NewDocker(&client.Client{}, DockerConfig{
+		Image:      "mygo:dev",
+		DataDir:    t.TempDir(),
+		TenantsDir: tenantsDir,
+	})
+	if err != nil {
+		t.Fatalf("NewDocker() unexpected err: %v", err)
+	}
+	ctx := context.Background()
+
+	got, err := d.ListVolumes(ctx)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("empty dir: got %v, err %v", got, err)
+	}
+
+	for _, name := range []string{"aa11", "0123abcd", "ABC", "a-b", ".hidden"} {
+		if err := os.Mkdir(filepath.Join(tenantsDir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(tenantsDir, "bb22"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err = d.ListVolumes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(got)
+	if want := []string{"0123abcd", "aa11"}; !slices.Equal(got, want) {
+		t.Fatalf("ListVolumes() = %v, want %v", got, want)
+	}
+
+	if err := os.RemoveAll(tenantsDir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.ListVolumes(ctx); err == nil {
+		t.Fatal("expected error when tenants dir is missing")
 	}
 }
