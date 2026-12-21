@@ -60,6 +60,7 @@ type Manager struct {
 	envs            map[string]Environment
 	ready           ReadinessFunc
 	rollbackTimeout time.Duration
+	now             func() time.Time
 }
 
 func NewManager(docker DockerClient, ready ReadinessFunc) *Manager {
@@ -68,6 +69,7 @@ func NewManager(docker DockerClient, ready ReadinessFunc) *Manager {
 		envs:            make(map[string]Environment),
 		ready:           ready,
 		rollbackTimeout: defaultRollbackTimeout,
+		now:             time.Now,
 	}
 }
 
@@ -121,6 +123,27 @@ func (m *Manager) Create(ctx context.Context, env Environment) (err error) {
 	return nil
 }
 
+func (m *Manager) removeResources(ctx context.Context, id string, container, volume, network bool) error {
+	target := Environment{ID: id}
+	var errs []error
+	if container {
+		if err := m.docker.RemoveContainer(ctx, target); err != nil {
+			errs = append(errs, fmt.Errorf("remove container %s: %w", id, err))
+		}
+	}
+	if volume {
+		if err := m.docker.RemoveVolume(ctx, target); err != nil {
+			errs = append(errs, fmt.Errorf("remove volume %s: %w", id, err))
+		}
+	}
+	if network {
+		if err := m.docker.RemoveNetwork(ctx, target); err != nil {
+			errs = append(errs, fmt.Errorf("remove network %s: %w", id, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
 func (m *Manager) Recover(ctx context.Context) error {
 	if m.docker == nil {
 		return errors.New("env: manager requires a docker client")
@@ -170,7 +193,7 @@ func (m *Manager) Recover(ctx context.Context) error {
 		}
 	}
 
-	now := time.Now()
+	now := m.now()
 	restored := make(map[string]Environment)
 	var errs []error
 
@@ -178,7 +201,6 @@ func (m *Manager) Recover(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			break
 		}
-
 		if g.container != nil && g.network && g.volume {
 			env, err := parseEnvLabels(id, g.container.Labels)
 			if err == nil && now.Before(env.ExpiresAt) {
@@ -186,22 +208,8 @@ func (m *Manager) Recover(ctx context.Context) error {
 				continue
 			}
 		}
-
-		target := Environment{ID: id}
-		if g.container != nil {
-			if err := m.docker.RemoveContainer(ctx, target); err != nil {
-				errs = append(errs, fmt.Errorf("remove container %s: %w", id, err))
-			}
-		}
-		if g.volume {
-			if err := m.docker.RemoveVolume(ctx, target); err != nil {
-				errs = append(errs, fmt.Errorf("remove volume %s: %w", id, err))
-			}
-		}
-		if g.network {
-			if err := m.docker.RemoveNetwork(ctx, target); err != nil {
-				errs = append(errs, fmt.Errorf("remove network %s: %w", id, err))
-			}
+		if err := m.removeResources(ctx, id, g.container != nil, g.volume, g.network); err != nil {
+			errs = append(errs, err)
 		}
 	}
 
@@ -232,4 +240,40 @@ func parseEnvLabels(wantID string, labels map[string]string) (Environment, error
 		return Environment{}, fmt.Errorf("expires_at label: %w", err)
 	}
 	return Environment{ID: id, CreatedAt: created, ExpiresAt: expires, CookieHash: cookie}, nil
+}
+
+func (m *Manager) Reap(ctx context.Context) error {
+	if m.docker == nil {
+		return errors.New("env: manager requires a docker client")
+	}
+
+	now := m.now()
+	var expired []Environment
+
+	m.mu.Lock()
+	for _, e := range m.envs {
+		if !e.ExpiresAt.After(now) {
+			expired = append(expired, e)
+		}
+	}
+	m.mu.Unlock()
+
+	var errs []error
+	for _, e := range expired {
+		if err := ctx.Err(); err != nil {
+			break
+		}
+		if err := m.removeResources(ctx, e.ID, true, true, true); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		m.mu.Lock()
+		delete(m.envs, e.ID)
+		m.mu.Unlock()
+	}
+
+	if err := ctx.Err(); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
 }

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kkssss123/mygo-controller/internal/config"
+	"github.com/kkssss123/mygo-controller/internal/env"
 )
 
 func TestRun_InvalidConfig(t *testing.T) {
@@ -38,10 +38,7 @@ func TestServeAndWait(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- serveAndWait(ctx, stop, config.Config{
-			EntryPath:       "/demo",
-			MaxEnvironments: config.DefaultMaxEnvironments,
-		}, srv, ln)
+		done <- serveAndWait(ctx, stop, env.NewManager(nil, nil), srv, ln)
 	}()
 
 	resp, err := http.Get("http://" + ln.Addr().String() + "/")

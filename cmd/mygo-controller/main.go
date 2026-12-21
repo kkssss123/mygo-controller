@@ -55,7 +55,7 @@ func run(ctx context.Context, stop context.CancelFunc, args []string, addr strin
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", srv.Addr, err)
 	}
-	return serveAndWait(ctx, stop, cfg, srv, rawLn)
+	return serveAndWait(ctx, stop, mgr, srv, rawLn)
 }
 
 func buildManager(cfg config.Config) (*env.Manager, error) {
@@ -125,7 +125,7 @@ func checkHealth(ctx context.Context, httpClient *http.Client, addr string) erro
 
 func buildServer(addr string, cfg config.Config, mgr *env.Manager) *http.Server {
 	mux := http.NewServeMux()
-	_, _ = cfg, mgr
+	_, _ = cfg, mgr // TODO: implement API endpoints to control MyGo container lifecycle
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 
@@ -167,8 +167,7 @@ func (c *deadlineConn) Write(b []byte) (int, error) {
 	return c.Conn.Write(b)
 }
 
-func serveAndWait(ctx context.Context, stop context.CancelFunc, cfg config.Config, srv *http.Server, rawLn net.Listener) error {
-	_ = cfg
+func serveAndWait(ctx context.Context, stop context.CancelFunc, mgr *env.Manager, srv *http.Server, rawLn net.Listener) error {
 	ln := &deadlineListener{
 		Listener:     rawLn,
 		writeTimeout: 2 * time.Minute,
@@ -181,6 +180,17 @@ func serveAndWait(ctx context.Context, stop context.CancelFunc, cfg config.Confi
 		if err := srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serverErr <- err
 		}
+	}()
+
+	reapDone := make(chan struct{})
+	go func() {
+		defer close(reapDone)
+		runReaper(ctx, mgr, time.Minute)
+	}()
+
+	defer func() {
+		stop()
+		<-reapDone
 	}()
 
 	select {
@@ -199,4 +209,23 @@ func serveAndWait(ctx context.Context, stop context.CancelFunc, cfg config.Confi
 
 	log.Println("Server stopped successfully")
 	return nil
+}
+
+func runReaper(ctx context.Context, mgr *env.Manager, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			err := mgr.Reap(rctx)
+			cancel()
+			if err != nil && !errors.Is(err, context.Canceled) {
+				log.Printf("reap error: %v", err)
+			}
+		}
+	}
 }

@@ -457,3 +457,147 @@ func TestRecoverStopsAfterCancel(t *testing.T) {
 		t.Fatalf("valid env was touched: %v", got)
 	}
 }
+
+func newReapManager(m *mockDocker, now time.Time, expiries map[string]time.Time) *Manager {
+	mgr := newTestManager(m, nil)
+	mgr.now = func() time.Time { return now }
+	for id, exp := range expiries {
+		mgr.envs[id] = Environment{ID: id, ExpiresAt: exp, CookieHash: "hash-" + id}
+	}
+	return mgr
+}
+
+func removalSet(id string) []string {
+	return []string{"RemoveContainer:" + id, "RemoveVolume:" + id, "RemoveNetwork:" + id}
+}
+
+func TestReapRemovesOnlyExpiredEnvironments(t *testing.T) {
+	now := time.Now()
+	m := &mockDocker{}
+	mgr := newReapManager(m, now, map[string]time.Time{
+		"aa11": now.Add(-time.Hour),
+		"bb22": now.Add(-time.Second),
+		"cc33": now.Add(time.Hour),
+	})
+
+	if err := mgr.Reap(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"aa11", "bb22"} {
+		if got := removalsFor(m.removals, id); !slices.Equal(got, removalSet(id)) {
+			t.Fatalf("removals for %s = %v, want %v", id, got, removalSet(id))
+		}
+	}
+	if got := removalsFor(m.removals, "cc33"); len(got) != 0 {
+		t.Fatalf("active env was touched: %v", got)
+	}
+	if _, ok := mgr.envs["cc33"]; !ok || len(mgr.envs) != 1 {
+		t.Fatalf("envs = %v, want only cc33", mgr.envs)
+	}
+}
+
+func TestReapNothingExpired(t *testing.T) {
+	now := time.Now()
+	m := &mockDocker{}
+	mgr := newReapManager(m, now, map[string]time.Time{"aa11": now.Add(time.Hour)})
+
+	if err := mgr.Reap(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(m.removals) != 0 || len(mgr.envs) != 1 {
+		t.Fatalf("removals = %v, envs = %v", m.removals, mgr.envs)
+	}
+}
+
+func TestReapExpiryBoundary(t *testing.T) {
+	now := time.Now()
+	tests := []struct {
+		name        string
+		expiresAt   time.Time
+		wantRemoved bool
+	}{
+		{"expires exactly now", now, true},
+		{"expired one nanosecond ago", now.Add(-time.Nanosecond), true},
+		{"expires one nanosecond from now", now.Add(time.Nanosecond), false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &mockDocker{}
+			mgr := newReapManager(m, now, map[string]time.Time{"aa11": tt.expiresAt})
+
+			if err := mgr.Reap(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			_, registered := mgr.envs["aa11"]
+			if tt.wantRemoved {
+				if !slices.Equal(m.removals, removalSet("aa11")) || registered {
+					t.Fatalf("removals = %v, registered = %v", m.removals, registered)
+				}
+			} else if len(m.removals) != 0 || !registered {
+				t.Fatalf("removals = %v, registered = %v", m.removals, registered)
+			}
+		})
+	}
+}
+
+func TestReapContinuesAfterRemovalFailure(t *testing.T) {
+	for _, failing := range []string{"RemoveContainer", "RemoveVolume", "RemoveNetwork"} {
+		t.Run(failing, func(t *testing.T) {
+			boom := errors.New(failing + " failed")
+			now := time.Now()
+			m := &mockDocker{failIDs: map[string]error{failing + ":aa11": boom}}
+			mgr := newReapManager(m, now, map[string]time.Time{
+				"aa11": now.Add(-time.Hour),
+				"bb22": now.Add(-time.Hour),
+				"cc33": now.Add(time.Hour),
+			})
+
+			err := mgr.Reap(context.Background())
+			if !errors.Is(err, boom) {
+				t.Fatalf("err = %v, want %v", err, boom)
+			}
+			for _, id := range []string{"aa11", "bb22"} {
+				if got := removalsFor(m.removals, id); !slices.Equal(got, removalSet(id)) {
+					t.Fatalf("removals for %s = %v, want %v", id, got, removalSet(id))
+				}
+			}
+			if _, ok := mgr.envs["aa11"]; !ok {
+				t.Error("failed env was removed from envs")
+			}
+			if _, ok := mgr.envs["bb22"]; ok {
+				t.Error("cleaned env is still registered")
+			}
+			if _, ok := mgr.envs["cc33"]; !ok {
+				t.Error("active env was removed from envs")
+			}
+		})
+	}
+}
+
+func TestReapStopsAfterCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	now := time.Now()
+	m := &mockDocker{
+		cancel: cancel,
+		failIDs: map[string]error{
+			"RemoveNetwork:aa11": context.Canceled,
+			"RemoveNetwork:bb22": context.Canceled,
+		},
+	}
+	mgr := newReapManager(m, now, map[string]time.Time{
+		"aa11": now.Add(-time.Hour),
+		"bb22": now.Add(-time.Hour),
+	})
+
+	err := mgr.Reap(ctx)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want %v", err, context.Canceled)
+	}
+	if len(m.removals) != 3 {
+		t.Fatalf("removals = %v, want exactly 1 env (3 calls) before stopping", m.removals)
+	}
+	if len(mgr.envs) != 1 {
+		t.Fatalf("envs = %v, want exactly 1 left", mgr.envs)
+	}
+}
