@@ -215,7 +215,10 @@ func (d *Docker) CreateContainer(ctx context.Context, env Environment) error {
 
 func (d *Docker) StartContainer(ctx context.Context, env Environment) error {
 	_, err := d.cli.ContainerStart(ctx, envResourceName(env), client.ContainerStartOptions{})
-	return err
+	if err != nil && !errdefs.IsNotModified(err) {
+		return err
+	}
+	return nil
 }
 
 func (d *Docker) RemoveContainer(ctx context.Context, env Environment) error {

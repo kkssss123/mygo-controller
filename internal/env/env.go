@@ -11,6 +11,11 @@ import (
 	"time"
 )
 
+// ErrNotFound is returned when an environment does not exist or has expired.
+// Expired and missing environments are not distinguished because Reap deletes
+// expired entries from the in-memory map immediately.
+var ErrNotFound = errors.New("env: environment not found")
+
 type Environment struct {
 	ID         string
 	CreatedAt  time.Time
@@ -54,6 +59,9 @@ type ReadinessFunc func(ctx context.Context, env Environment) error
 
 const defaultRollbackTimeout = 10 * time.Second
 
+// Manager orchestrates environment lifecycles.
+// Callers are responsible for setting context deadlines or timeouts,
+// except for rollback during Create.
 type Manager struct {
 	mu              sync.Mutex
 	docker          DockerClient
@@ -276,4 +284,28 @@ func (m *Manager) Reap(ctx context.Context) error {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+func (m *Manager) EnsureRunning(ctx context.Context, id string) (string, error) {
+	if m.docker == nil || m.ready == nil {
+		return "", errors.New("env: manager requires a docker client and readiness check")
+	}
+	if err := validateEnvID(id); err != nil {
+		return "", ErrNotFound
+	}
+
+	m.mu.Lock()
+	env, ok := m.envs[id]
+	m.mu.Unlock()
+	if !ok || !env.ExpiresAt.After(m.now()) {
+		return "", ErrNotFound
+	}
+
+	if err := m.docker.StartContainer(ctx, env); err != nil {
+		return "", fmt.Errorf("start container: %w", err)
+	}
+	if err := m.ready(ctx, env); err != nil {
+		return "", err
+	}
+	return m.docker.ContainerAddr(ctx, env)
 }

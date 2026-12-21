@@ -77,7 +77,10 @@ func (m *mockDocker) StartContainer(ctx context.Context, _ Environment) error {
 func (m *mockDocker) RemoveContainer(ctx context.Context, env Environment) error {
 	return m.recRemove(ctx, "RemoveContainer", env)
 }
-func (m *mockDocker) ContainerAddr(context.Context, Environment) (string, error) {
+func (m *mockDocker) ContainerAddr(ctx context.Context, _ Environment) (string, error) {
+	if err := m.rec(ctx, "ContainerAddr"); err != nil {
+		return "", err
+	}
 	return "127.0.0.1:0", nil
 }
 func (m *mockDocker) ListNetworks(ctx context.Context) ([]Resource, error) {
@@ -599,5 +602,107 @@ func TestReapStopsAfterCancel(t *testing.T) {
 	}
 	if len(mgr.envs) != 1 {
 		t.Fatalf("envs = %v, want exactly 1 left", mgr.envs)
+	}
+}
+
+func TestEnsureRunningSuccess(t *testing.T) {
+	m := &mockDocker{}
+	mgr := newTestManager(m, nil)
+	mgr.envs["aa11"] = Environment{ID: "aa11", ExpiresAt: time.Now().Add(time.Hour)}
+
+	addr, err := mgr.EnsureRunning(context.Background(), "aa11")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if addr != "127.0.0.1:0" {
+		t.Fatalf("addr = %q, want %q", addr, "127.0.0.1:0")
+	}
+	want := []string{"StartContainer", "Ready", "ContainerAddr"}
+	if !slices.Equal(m.calls, want) {
+		t.Fatalf("calls = %v, want %v", m.calls, want)
+	}
+}
+
+func TestEnsureRunningNotFound(t *testing.T) {
+	now := time.Now()
+	tests := []struct {
+		name string
+		id   string
+		envs map[string]time.Time
+	}{
+		{"invalid id", "../etc", map[string]time.Time{"aa11": now.Add(time.Hour)}},
+		{"missing id", "bb22", map[string]time.Time{"aa11": now.Add(time.Hour)}},
+		{"expired", "aa11", map[string]time.Time{"aa11": now.Add(-time.Second)}},
+		{"expires exactly now", "aa11", map[string]time.Time{"aa11": now}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &mockDocker{}
+			mgr := newReapManager(m, now, tt.envs)
+
+			addr, err := mgr.EnsureRunning(context.Background(), tt.id)
+			if !errors.Is(err, ErrNotFound) {
+				t.Fatalf("err = %v, want ErrNotFound", err)
+			}
+			if addr != "" {
+				t.Fatalf("addr = %q, want empty", addr)
+			}
+			if len(m.calls) != 0 {
+				t.Fatalf("expected no calls, got %v", m.calls)
+			}
+		})
+	}
+}
+
+func TestEnsureRunningFailures(t *testing.T) {
+	errStart := errors.New("start failed")
+	errReady := context.DeadlineExceeded
+	errAddr := errors.New("addr failed")
+
+	tests := []struct {
+		name     string
+		failOn   map[string]error
+		readyErr error
+		wantErr  error
+		want     []string
+	}{
+		{
+			name:    "start container",
+			failOn:  map[string]error{"StartContainer": errStart},
+			wantErr: errStart,
+			want:    []string{"StartContainer"},
+		},
+		{
+			name:     "readiness",
+			readyErr: errReady,
+			wantErr:  errReady,
+			want:     []string{"StartContainer", "Ready"},
+		},
+		{
+			name:    "container addr",
+			failOn:  map[string]error{"ContainerAddr": errAddr},
+			wantErr: errAddr,
+			want:    []string{"StartContainer", "Ready", "ContainerAddr"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m := &mockDocker{failOn: tt.failOn}
+			mgr := newTestManager(m, tt.readyErr)
+			mgr.envs["aa11"] = Environment{ID: "aa11", ExpiresAt: time.Now().Add(time.Hour)}
+
+			addr, err := mgr.EnsureRunning(context.Background(), "aa11")
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if addr != "" {
+				t.Fatalf("addr = %q, want empty", addr)
+			}
+			if !slices.Equal(m.calls, tt.want) {
+				t.Fatalf("calls = %v, want %v", m.calls, tt.want)
+			}
+		})
 	}
 }
