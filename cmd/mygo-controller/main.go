@@ -23,14 +23,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := run(ctx, stop, os.Args[1:], DefaultAddr); err != nil {
+	if err := run(ctx, stop, DefaultAddr); err != nil {
 		log.Fatalf("server exited with error: %v", err)
 	}
 }
 
-func run(ctx context.Context, stop context.CancelFunc, args []string, addr string) error {
-	dev := len(args) > 0 && args[0] == "dev"
-	cfg, err := config.Load(dev)
+func run(ctx context.Context, stop context.CancelFunc, addr string) error {
+	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
 	}

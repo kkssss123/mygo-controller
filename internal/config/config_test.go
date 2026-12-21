@@ -29,36 +29,18 @@ func TestLoad(t *testing.T) {
 	tests := []struct {
 		name    string
 		env     map[string]string
-		dev     bool
 		want    config.Config
 		wantErr bool
 	}{
 		{
-			name: "prod defaults",
+			name: "defaults",
 			env: map[string]string{
 				"MCTR_ENTRY_PATH": "/demo",
 				"MCTR_HMAC_KEY":   "secret-key",
 			},
-			dev: false,
 			want: config.Config{
 				EntryPath:       "/demo",
 				HMACKey:         "secret-key",
-				MaxEnvironments: config.DefaultMaxEnvironments,
-				PerIPLimit:      config.DefaultPerIPLimit,
-				PerIPWindow:     config.DefaultPerIPWindow,
-				GlobalLimit:     config.DefaultGlobalLimit,
-				GlobalWindow:    config.DefaultGlobalWindow,
-			},
-		},
-		{
-			name: "dev allows root entry path and empty hmac key",
-			env: map[string]string{
-				"MCTR_ENTRY_PATH": "/",
-			},
-			dev: true,
-			want: config.Config{
-				EntryPath:       "/",
-				HMACKey:         "",
 				MaxEnvironments: config.DefaultMaxEnvironments,
 				PerIPLimit:      config.DefaultPerIPLimit,
 				PerIPWindow:     config.DefaultPerIPWindow,
@@ -77,7 +59,6 @@ func TestLoad(t *testing.T) {
 				"MCTR_GLOBAL_LIMIT":     "20",
 				"MCTR_GLOBAL_WINDOW":    "2m",
 			},
-			dev: false,
 			want: config.Config{
 				EntryPath:       "/custom-demo",
 				HMACKey:         "another-secret",
@@ -99,7 +80,6 @@ func TestLoad(t *testing.T) {
 				"MCTR_TENANTS_DIR":     " /srv/mygo/tenants ",
 				"MCTR_TRUSTED_PROXIES": " 10.0.0.0/8 ",
 			},
-			dev: false,
 			want: config.Config{
 				EntryPath:       "/demo",
 				HMACKey:         "secret-key",
@@ -118,13 +98,6 @@ func TestLoad(t *testing.T) {
 		{
 			name:    "missing entry path",
 			env:     map[string]string{"MCTR_HMAC_KEY": "secret-key"},
-			dev:     false,
-			wantErr: true,
-		},
-		{
-			name:    "missing entry path in dev",
-			env:     map[string]string{},
-			dev:     true,
 			wantErr: true,
 		},
 		{
@@ -133,24 +106,21 @@ func TestLoad(t *testing.T) {
 				"MCTR_ENTRY_PATH": "demo",
 				"MCTR_HMAC_KEY":   "secret-key",
 			},
-			dev:     false,
 			wantErr: true,
 		},
 		{
-			name: "prod rejects root entry path",
+			name: "rejects root entry path",
 			env: map[string]string{
 				"MCTR_ENTRY_PATH": "/",
 				"MCTR_HMAC_KEY":   "secret-key",
 			},
-			dev:     false,
 			wantErr: true,
 		},
 		{
-			name: "prod rejects missing hmac key",
+			name: "rejects missing hmac key",
 			env: map[string]string{
 				"MCTR_ENTRY_PATH": "/demo",
 			},
-			dev:     false,
 			wantErr: true,
 		},
 		{
@@ -160,7 +130,6 @@ func TestLoad(t *testing.T) {
 				"MCTR_HMAC_KEY":         "secret-key",
 				"MCTR_MAX_ENVIRONMENTS": "abc",
 			},
-			dev:     false,
 			wantErr: true,
 		},
 		{
@@ -170,7 +139,6 @@ func TestLoad(t *testing.T) {
 				"MCTR_HMAC_KEY":         "secret-key",
 				"MCTR_MAX_ENVIRONMENTS": "0",
 			},
-			dev:     false,
 			wantErr: true,
 		},
 		{
@@ -180,7 +148,6 @@ func TestLoad(t *testing.T) {
 				"MCTR_HMAC_KEY":     "secret-key",
 				"MCTR_PER_IP_LIMIT": "-1",
 			},
-			dev:     false,
 			wantErr: true,
 		},
 		{
@@ -190,7 +157,6 @@ func TestLoad(t *testing.T) {
 				"MCTR_HMAC_KEY":      "secret-key",
 				"MCTR_PER_IP_WINDOW": "1hour",
 			},
-			dev:     false,
 			wantErr: true,
 		},
 		{
@@ -200,7 +166,6 @@ func TestLoad(t *testing.T) {
 				"MCTR_HMAC_KEY":     "secret-key",
 				"MCTR_GLOBAL_LIMIT": "0",
 			},
-			dev:     false,
 			wantErr: true,
 		},
 		{
@@ -210,7 +175,6 @@ func TestLoad(t *testing.T) {
 				"MCTR_HMAC_KEY":      "secret-key",
 				"MCTR_GLOBAL_WINDOW": "-5s",
 			},
-			dev:     false,
 			wantErr: true,
 		},
 	}
@@ -219,15 +183,15 @@ func TestLoad(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			setEnv(t, tt.env)
 
-			got, err := config.Load(tt.dev)
+			got, err := config.Load()
 			if (err != nil) != tt.wantErr {
-				t.Fatalf("Load(dev=%v) error = %v, wantErr = %v", tt.dev, err, tt.wantErr)
+				t.Fatalf("Load() error = %v, wantErr = %v", err, tt.wantErr)
 			}
 			if tt.wantErr {
 				return
 			}
 			if got != tt.want {
-				t.Errorf("Load(dev=%v) = %+v, want %+v", tt.dev, got, tt.want)
+				t.Errorf("Load() = %+v, want %+v", got, tt.want)
 			}
 		})
 	}

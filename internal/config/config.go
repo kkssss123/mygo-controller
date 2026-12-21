@@ -32,7 +32,7 @@ type Config struct {
 	TenantsDir      string
 }
 
-func Load(dev bool) (Config, error) {
+func Load() (Config, error) {
 	var cfg Config
 
 	cfg.EntryPath = strings.TrimSpace(os.Getenv("MCTR_ENTRY_PATH"))
@@ -42,12 +42,12 @@ func Load(dev bool) (Config, error) {
 	if !strings.HasPrefix(cfg.EntryPath, "/") {
 		return Config{}, errors.New("MCTR_ENTRY_PATH must start with /")
 	}
-	if !dev && cfg.EntryPath == "/" {
+	if cfg.EntryPath == "/" {
 		return Config{}, errors.New("MCTR_ENTRY_PATH must not be /")
 	}
 
 	cfg.HMACKey = strings.TrimSpace(os.Getenv("MCTR_HMAC_KEY"))
-	if !dev && cfg.HMACKey == "" {
+	if cfg.HMACKey == "" {
 		return Config{}, errors.New("MCTR_HMAC_KEY must not be empty")
 	}
 

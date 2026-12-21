@@ -14,7 +14,7 @@ func TestRun_InvalidConfig(t *testing.T) {
 	t.Setenv("ENTRY_PATH", "")
 	t.Setenv("HMAC_KEY", "")
 
-	if err := run(context.Background(), nil, nil, "127.0.0.1:0"); err == nil {
+	if err := run(context.Background(), nil, "127.0.0.1:0"); err == nil {
 		t.Fatal("expected error for missing required config in prod, got nil")
 	}
 }
