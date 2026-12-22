@@ -14,6 +14,7 @@ import (
 
 	"github.com/kkssss123/mygo-controller/internal/config"
 	"github.com/kkssss123/mygo-controller/internal/env"
+	"github.com/kkssss123/mygo-controller/internal/server"
 	"github.com/moby/moby/client"
 )
 
@@ -45,7 +46,7 @@ func run(ctx context.Context, stop context.CancelFunc, addr string) error {
 		return fmt.Errorf("recover: %w", err)
 	}
 
-	srv := buildServer(addr, cfg, mgr)
+	srv := server.New(addr, cfg, mgr)
 
 	lc := net.ListenConfig{
 		KeepAlive: 30 * time.Second,
@@ -120,22 +121,6 @@ func checkHealth(ctx context.Context, httpClient *http.Client, addr string) erro
 		return fmt.Errorf("status %d", resp.StatusCode)
 	}
 	return nil
-}
-
-func buildServer(addr string, cfg config.Config, mgr *env.Manager) *http.Server {
-	mux := http.NewServeMux()
-	_, _ = cfg, mgr // TODO: implement API endpoints to control MyGo container lifecycle
-
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
-
-	return &http.Server{
-		Addr:              addr,
-		Handler:           mux,
-		ReadTimeout:       15 * time.Second,
-		ReadHeaderTimeout: 5 * time.Second,
-		WriteTimeout:      0,
-		IdleTimeout:       60 * time.Second,
-	}
 }
 
 type deadlineListener struct {

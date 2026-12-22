@@ -18,6 +18,7 @@ const (
 )
 
 type Config struct {
+	BaseDomain      string
 	EntryPath       string
 	HMACKey         string
 	MaxEnvironments int
@@ -34,6 +35,11 @@ type Config struct {
 
 func Load() (Config, error) {
 	var cfg Config
+
+	cfg.BaseDomain = strings.Trim(strings.ToLower(strings.TrimSpace(os.Getenv("MCTR_BASE_DOMAIN"))), ".")
+	if cfg.BaseDomain == "" {
+		return Config{}, errors.New("MCTR_BASE_DOMAIN must not be empty")
+	}
 
 	cfg.EntryPath = strings.TrimSpace(os.Getenv("MCTR_ENTRY_PATH"))
 	if cfg.EntryPath == "" {
