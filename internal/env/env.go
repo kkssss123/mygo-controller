@@ -2,6 +2,7 @@ package env
 
 import (
 	"context"
+	"crypto/hmac"
 	"errors"
 	"fmt"
 	"maps"
@@ -308,4 +309,25 @@ func (m *Manager) EnsureRunning(ctx context.Context, id string) (string, error) 
 		return "", err
 	}
 	return m.docker.ContainerAddr(ctx, env)
+}
+
+func (m *Manager) FindByCookieHash(cookieHash string) (Environment, error) {
+	if cookieHash == "" {
+		return Environment{}, ErrNotFound
+	}
+
+	m.mu.Lock()
+	envs := maps.Clone(m.envs)
+	m.mu.Unlock()
+
+	now := m.now()
+	for _, e := range envs {
+		if !e.ExpiresAt.After(now) {
+			continue
+		}
+		if hmac.Equal([]byte(e.CookieHash), []byte(cookieHash)) {
+			return e, nil
+		}
+	}
+	return Environment{}, ErrNotFound
 }

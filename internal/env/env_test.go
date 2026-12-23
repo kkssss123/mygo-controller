@@ -706,3 +706,52 @@ func TestEnsureRunningFailures(t *testing.T) {
 		})
 	}
 }
+
+func TestFindByCookieHashSuccess(t *testing.T) {
+	now := time.Now()
+	mgr := newReapManager(&mockDocker{}, now, map[string]time.Time{
+		"aa11": now.Add(time.Hour),
+		"bb22": now.Add(-time.Second),
+	})
+
+	got, err := mgr.FindByCookieHash("hash-aa11")
+	if err != nil {
+		t.Fatalf("err = %v, want nil", err)
+	}
+	if got.ID != "aa11" || got.CookieHash != "hash-aa11" {
+		t.Fatalf("got = %+v, want ID=aa11", got)
+	}
+}
+
+func TestFindByCookieHashNotFound(t *testing.T) {
+	now := time.Now()
+	envs := map[string]time.Time{
+		"aa11": now.Add(time.Hour),
+		"bb22": now.Add(-time.Second),
+		"cc33": now,
+	}
+
+	tests := []struct {
+		name string
+		hash string
+	}{
+		{"empty hash", ""},
+		{"unknown hash", "hash-unknown"},
+		{"expired", "hash-bb22"},
+		{"expires exactly now", "hash-cc33"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mgr := newReapManager(&mockDocker{}, now, envs)
+
+			got, err := mgr.FindByCookieHash(tt.hash)
+			if !errors.Is(err, ErrNotFound) {
+				t.Fatalf("err = %v, want ErrNotFound", err)
+			}
+			if got.ID != "" {
+				t.Fatalf("got = %+v, want zero Environment", got)
+			}
+		})
+	}
+}
