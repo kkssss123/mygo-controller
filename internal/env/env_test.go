@@ -109,7 +109,7 @@ func newTestManager(m *mockDocker, readyErr error) *Manager {
 			m.cancel()
 		}
 		return readyErr
-	})
+	}, 0)
 }
 
 func TestCreateSuccess(t *testing.T) {
@@ -219,6 +219,34 @@ func TestCreateRejectsInvalidID(t *testing.T) {
 		if len(m.calls) != 0 {
 			t.Errorf("id %q: expected no calls, got %v", id, m.calls)
 		}
+	}
+}
+
+func TestCreateEnforcesMaxEnvConcurrently(t *testing.T) {
+	m := &mockDocker{}
+	started := make(chan struct{})
+	release := make(chan struct{})
+
+	mgr := NewManager(m, func(context.Context, Environment) error {
+		close(started)
+		<-release
+		return nil
+	}, 1)
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- mgr.Create(context.Background(), Environment{ID: "aa11"})
+	}()
+
+	<-started
+
+	if err := mgr.Create(context.Background(), Environment{ID: "bb22"}); !errors.Is(err, ErrCapacityExceeded) {
+		t.Fatalf("second Create err = %v, want %v", err, ErrCapacityExceeded)
+	}
+
+	close(release)
+	if err := <-errCh; err != nil {
+		t.Fatalf("first Create unexpected err = %v", err)
 	}
 }
 

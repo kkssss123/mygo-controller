@@ -155,7 +155,7 @@ func assertGone(t *testing.T, d *Docker, env Environment) {
 func TestIntegrationCreateAndReachable(t *testing.T) {
 	d := itDocker(t, itConfig(t))
 	env := itEnv(t, d)
-	mgr := NewManager(d, httpReady(d))
+	mgr := NewManager(d, httpReady(d), 0)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -196,7 +196,7 @@ func TestIntegrationRollbackOnReadinessFailure(t *testing.T) {
 	env := itEnv(t, d)
 	mgr := NewManager(d, func(context.Context, Environment) error {
 		return errors.New("forced readiness failure")
-	})
+	}, 0)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -211,7 +211,7 @@ func TestIntegrationRollbackOnContainerCreateFailure(t *testing.T) {
 	cfg.Image = "mygo-it-missing:none" // network and directory exist, container creation fails
 	d := itDocker(t, cfg)
 	env := itEnv(t, d)
-	mgr := NewManager(d, func(context.Context, Environment) error { return nil })
+	mgr := NewManager(d, func(context.Context, Environment) error { return nil }, 0)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -229,7 +229,7 @@ func TestIntegrationRollbackAfterContextCancel(t *testing.T) {
 	mgr := NewManager(d, func(context.Context, Environment) error {
 		cancel()
 		return ctx.Err()
-	})
+	}, 0)
 	if err := mgr.Create(ctx, env); err == nil {
 		t.Fatal("expected error")
 	}

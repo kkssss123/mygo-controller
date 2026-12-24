@@ -38,7 +38,7 @@ func TestServeAndWait(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- serveAndWait(ctx, stop, env.NewManager(nil, nil), srv, ln)
+		done <- serveAndWait(ctx, stop, env.NewManager(nil, nil, 0), srv, ln)
 	}()
 
 	resp, err := http.Get("http://" + ln.Addr().String() + "/")

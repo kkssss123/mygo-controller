@@ -12,10 +12,13 @@ import (
 	"time"
 )
 
-// ErrNotFound is returned when an environment does not exist or has expired.
-// Expired and missing environments are not distinguished because Reap deletes
-// expired entries from the in-memory map immediately.
-var ErrNotFound = errors.New("env: environment not found")
+var (
+	// ErrNotFound is returned when an environment does not exist or has expired.
+	// Expired and missing environments are not distinguished because Reap deletes
+	// expired entries from the in-memory map immediately.
+	ErrNotFound         = errors.New("env: environment not found")
+	ErrCapacityExceeded = errors.New("env: maximum capacity exceeded")
+)
 
 type Environment struct {
 	ID         string
@@ -69,15 +72,18 @@ type Manager struct {
 	envs            map[string]Environment
 	ready           ReadinessFunc
 	rollbackTimeout time.Duration
+	maxEnvs         int
+	inFlight        int
 	now             func() time.Time
 }
 
-func NewManager(docker DockerClient, ready ReadinessFunc) *Manager {
+func NewManager(docker DockerClient, ready ReadinessFunc, maxEnvs int) *Manager {
 	return &Manager{
 		docker:          docker,
 		envs:            make(map[string]Environment),
 		ready:           ready,
 		rollbackTimeout: defaultRollbackTimeout,
+		maxEnvs:         maxEnvs,
 		now:             time.Now,
 	}
 }
@@ -89,6 +95,24 @@ func (m *Manager) Create(ctx context.Context, env Environment) (err error) {
 	if err := validateEnvID(env.ID); err != nil {
 		return err
 	}
+
+	m.mu.Lock()
+	if m.maxEnvs > 0 && len(m.envs)+m.inFlight >= m.maxEnvs {
+		m.mu.Unlock()
+		return ErrCapacityExceeded
+	}
+	m.inFlight++
+	m.mu.Unlock()
+
+	defer func() {
+		m.mu.Lock()
+		m.inFlight--
+		if err == nil {
+			m.envs[env.ID] = env
+		}
+		m.mu.Unlock()
+	}()
+
 	var cleanups []func(context.Context, Environment) error
 	defer func() {
 		if err == nil {
@@ -126,9 +150,6 @@ func (m *Manager) Create(ctx context.Context, env Environment) (err error) {
 		return fmt.Errorf("readiness check: %w", err)
 	}
 
-	m.mu.Lock()
-	m.envs[env.ID] = env
-	m.mu.Unlock()
 	return nil
 }
 

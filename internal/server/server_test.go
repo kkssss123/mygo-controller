@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"regexp"
 	"testing"
+	"time"
 
 	"github.com/kkssss123/mygo-controller/internal/config"
 	"github.com/kkssss123/mygo-controller/internal/env"
@@ -158,6 +159,7 @@ func newEntryHandlers(t *testing.T) (*Server, *stubEnvService) {
 		cfg:      config.Config{BaseDomain: testDomain, EntryPath: testPath, HMACKey: testKey},
 		mgr:      stub,
 		staticFS: staticFS,
+		limiter:  newCreateLimiter(0, 0, 0, 0),
 	}
 	return srv, stub
 }
@@ -447,4 +449,42 @@ func TestHandleCreateFailuresReturn503(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestHandleCreateLimits(t *testing.T) {
+	t.Run("rate limit returns 429 with Retry-After", func(t *testing.T) {
+		srv, stub := newEntryHandlers(t)
+		srv.limiter = newCreateLimiter(1, time.Hour, 10, time.Minute)
+
+		w1 := httptest.NewRecorder()
+		srv.handleCreate(w1, entryRequest(http.MethodPost, "", sameOrigin))
+
+		w2 := httptest.NewRecorder()
+		srv.handleCreate(w2, entryRequest(http.MethodPost, "", sameOrigin))
+
+		if w2.Code != http.StatusTooManyRequests {
+			t.Fatalf("status = %d, want %d", w2.Code, http.StatusTooManyRequests)
+		}
+		if w2.Header().Get("Retry-After") == "" {
+			t.Error("expected Retry-After header")
+		}
+		if stub.createCalls != 1 {
+			t.Errorf("createCalls = %d, want 1", stub.createCalls)
+		}
+	})
+
+	t.Run("capacity exceeded returns 503 with Retry-After", func(t *testing.T) {
+		srv, stub := newEntryHandlers(t)
+		stub.createErr = env.ErrCapacityExceeded
+
+		w := httptest.NewRecorder()
+		srv.handleCreate(w, entryRequest(http.MethodPost, "", sameOrigin))
+
+		if w.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want %d", w.Code, http.StatusServiceUnavailable)
+		}
+		if w.Header().Get("Retry-After") == "" {
+			t.Error("expected Retry-After header")
+		}
+	})
 }

@@ -7,9 +7,11 @@ import (
 	"errors"
 	"io/fs"
 	"log"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -33,6 +35,7 @@ type Server struct {
 	cfg      config.Config
 	mgr      envService
 	staticFS fs.FS
+	limiter  *createLimiter
 	createMu sync.Mutex
 }
 
@@ -42,10 +45,12 @@ func New(addr string, cfg config.Config, mgr *env.Manager) *http.Server {
 		panic(err)
 	}
 
+	limiter := newCreateLimiter(cfg.PerIPLimit, cfg.PerIPWindow, cfg.GlobalLimit, cfg.GlobalWindow)
 	s := &Server{
 		cfg:      cfg,
 		mgr:      mgr,
 		staticFS: staticFS,
+		limiter:  limiter,
 	}
 
 	mux := http.NewServeMux()
@@ -160,6 +165,14 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ipHash := hashToken(clientIP(r), s.cfg.HMACKey)
+	if wait, allowed := s.limiter.take(ipHash); !allowed {
+		secs := max(1, int(math.Ceil(wait.Seconds())))
+		w.Header().Set("Retry-After", strconv.Itoa(secs))
+		http.Error(w, http.StatusText(http.StatusTooManyRequests), http.StatusTooManyRequests)
+		return
+	}
+
 	now := time.Now()
 	ne := env.Environment{
 		ID:         newEnvID(),
@@ -171,6 +184,11 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	err := s.mgr.Create(ctx, ne)
 	cancel()
 	if err != nil {
+		if errors.Is(err, env.ErrCapacityExceeded) {
+			w.Header().Set("Retry-After", "60")
+			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+			return
+		}
 		log.Printf("create: environment %s: %v", ne.ID, err)
 		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 		return

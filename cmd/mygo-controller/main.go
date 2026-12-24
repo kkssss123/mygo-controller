@@ -77,7 +77,7 @@ func buildManager(cfg config.Config) (*env.Manager, error) {
 	if err != nil {
 		return nil, fmt.Errorf("init docker adapter: %w", err)
 	}
-	return env.NewManager(d, waitReady(d)), nil
+	return env.NewManager(d, waitReady(d), cfg.MaxEnvironments), nil
 }
 
 func waitReady(d *env.Docker) env.ReadinessFunc {
