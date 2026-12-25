@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"sync"
 	"testing"
 	"time"
 
@@ -160,6 +161,7 @@ func newEntryHandlers(t *testing.T) (*Server, *stubEnvService) {
 		mgr:      stub,
 		staticFS: staticFS,
 		limiter:  newCreateLimiter(0, 0, 0, 0),
+		creating: make(map[string]chan struct{}),
 	}
 	return srv, stub
 }
@@ -487,4 +489,118 @@ func TestHandleCreateLimits(t *testing.T) {
 			t.Error("expected Retry-After header")
 		}
 	})
+}
+
+func TestCookieLock(t *testing.T) {
+	t.Run("same cookie waits and ctx cancellation aborts wait", func(t *testing.T) {
+		srv, _ := newEntryHandlers(t)
+
+		unlock, err := srv.lock(context.Background(), "hash-a")
+		if err != nil {
+			t.Fatalf("first lock failed: %v", err)
+		}
+		defer unlock()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		errCh := make(chan error, 1)
+		go func() {
+			u, err := srv.lock(ctx, "hash-a")
+			if err == nil {
+				u()
+			}
+			errCh <- err
+		}()
+
+		cancel()
+		select {
+		case err := <-errCh:
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("err = %v, want context.Canceled", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("lock did not abort on ctx cancellation")
+		}
+	})
+
+	t.Run("different cookies do not block each other", func(t *testing.T) {
+		srv, _ := newEntryHandlers(t)
+
+		unlockA, err := srv.lock(context.Background(), "hash-a")
+		if err != nil {
+			t.Fatalf("lock A failed: %v", err)
+		}
+		defer unlockA()
+
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+
+		unlockB, err := srv.lock(ctx, "hash-b")
+		if err != nil {
+			t.Fatalf("lock B failed: %v", err)
+		}
+		unlockB()
+	})
+
+	t.Run("same cookie acquires lock after previous unlock", func(t *testing.T) {
+		srv, _ := newEntryHandlers(t)
+
+		unlock, err := srv.lock(context.Background(), "hash-a")
+		if err != nil {
+			t.Fatalf("first lock failed: %v", err)
+		}
+
+		done := make(chan error, 1)
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+			defer cancel()
+			u, err := srv.lock(ctx, "hash-a")
+			if err == nil {
+				u()
+			}
+			done <- err
+		}()
+
+		select {
+		case err := <-done:
+			t.Fatalf("second lock acquired before unlock (err=%v)", err)
+		case <-time.After(20 * time.Millisecond):
+		}
+		unlock()
+
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("second lock failed: %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("second lock did not acquire after unlock")
+		}
+	})
+}
+
+func TestHandleCreateConcurrentSameCookie(t *testing.T) {
+	srv, stub := newEntryHandlers(t)
+
+	const cookie = "same-tok"
+	recs := [2]*httptest.ResponseRecorder{httptest.NewRecorder(), httptest.NewRecorder()}
+
+	var wg sync.WaitGroup
+	for _, rec := range recs {
+		wg.Go(func() {
+			srv.handleCreate(rec, entryRequest(http.MethodPost, cookie, sameOrigin))			
+		})
+	}
+	wg.Wait()
+
+	if stub.createCalls != 1 {
+		t.Fatalf("createCalls = %d, want 1", stub.createCalls)
+	}
+	for i, rec := range recs {
+		if rec.Code != http.StatusSeeOther {
+			t.Fatalf("req %d status = %d, want %d", i, rec.Code, http.StatusSeeOther)
+		}
+	}
+	if a, b := recs[0].Header().Get("Location"), recs[1].Header().Get("Location"); a != b {
+		t.Errorf("Location mismatch: %q != %q", a, b)
+	}
 }

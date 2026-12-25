@@ -36,7 +36,9 @@ type Server struct {
 	mgr      envService
 	staticFS fs.FS
 	limiter  *createLimiter
-	createMu sync.Mutex
+
+	creatingMu sync.Mutex               // guards creating
+	creating   map[string]chan struct{} // in-flight create per cookie hash
 }
 
 func New(addr string, cfg config.Config, mgr *env.Manager) *http.Server {
@@ -51,6 +53,7 @@ func New(addr string, cfg config.Config, mgr *env.Manager) *http.Server {
 		mgr:      mgr,
 		staticFS: staticFS,
 		limiter:  limiter,
+		creating: make(map[string]chan struct{}),
 	}
 
 	mux := http.NewServeMux()
@@ -139,6 +142,31 @@ func (s *Server) handleEntry(w http.ResponseWriter, r *http.Request) {
 	http.ServeFileFS(w, r, s.staticFS, "index.html")
 }
 
+func (s *Server) lock(ctx context.Context, cookieHash string) (func(), error) {
+	for {
+		s.creatingMu.Lock()
+		if ch, ok := s.creating[cookieHash]; ok {
+			s.creatingMu.Unlock()
+			select {
+			case <-ch:
+				continue
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		ch := make(chan struct{})
+		s.creating[cookieHash] = ch
+		s.creatingMu.Unlock()
+
+		return func() {
+			s.creatingMu.Lock()
+			delete(s.creating, cookieHash)
+			close(ch)
+			s.creatingMu.Unlock()
+		}, nil
+	}
+}
+
 func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	if !isSameOrigin(r) {
 		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
@@ -159,8 +187,11 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	cookieHash := hashToken(token, s.cfg.HMACKey)
-	s.createMu.Lock()
-	defer s.createMu.Unlock()
+	unlock, err := s.lock(r.Context(), cookieHash)
+	if err != nil {
+		return
+	}
+	defer unlock()
 	if ok && s.redirectToExistingEnv(w, r, secure, cookieHash, http.StatusSeeOther) {
 		return
 	}
@@ -181,7 +212,7 @@ func (s *Server) handleCreate(w http.ResponseWriter, r *http.Request) {
 		CookieHash: cookieHash,
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	err := s.mgr.Create(ctx, ne)
+	err = s.mgr.Create(ctx, ne)
 	cancel()
 	if err != nil {
 		if errors.Is(err, env.ErrCapacityExceeded) {

@@ -69,7 +69,7 @@ func buildManager(cfg config.Config) (*env.Manager, error) {
 		DataDir:        cfg.DataDir,
 		TenantsDir:     cfg.TenantsDir,
 		TrustedProxies: cfg.TrustedProxies,
-		// Temporary values; adjust depending on server workload.
+		// TODO: temporary values; adjust depending on server workload.
 		MemoryBytes: 128 << 20,
 		NanoCPUs:    500_000_000,
 		PidsLimit:   64,
