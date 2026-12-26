@@ -85,4 +85,61 @@ func TestHandleProxy(t *testing.T) {
 			t.Fatalf("status = %d, want %d", rec.Code, http.StatusBadGateway)
 		}
 	})
+
+	t.Run("strips loopback and forwards only client IP", func(t *testing.T) {
+		var gotXFF, gotXRI string
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotXFF = r.Header.Get("X-Forwarded-For")
+			gotXRI = r.Header.Get("X-Real-IP")
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer upstream.Close()
+
+		addr := strings.TrimPrefix(upstream.URL, "http://")
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = "127.0.0.1:54321"
+		req.Header.Set("X-Forwarded-For", "203.0.113.10")
+		req.Header.Set("X-Real-IP", "1.2.3.4")
+		rec := httptest.NewRecorder()
+
+		handleProxy(rec, req, stubEnvRunner{addr: addr}, "abc123")
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+		}
+		if gotXFF != "203.0.113.10" {
+			t.Fatalf("X-Forwarded-For = %q, want %q", gotXFF, "203.0.113.10")
+		}
+		if gotXRI != "" {
+			t.Fatalf("X-Real-IP = %q, want empty", gotXRI)
+		}
+	})
+
+	t.Run("removes X-Real-IP when client IP is empty", func(t *testing.T) {
+		var gotXFF, gotXRI string
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotXFF = r.Header.Get("X-Forwarded-For")
+			gotXRI = r.Header.Get("X-Real-IP")
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer upstream.Close()
+
+		addr := strings.TrimPrefix(upstream.URL, "http://")
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req.RemoteAddr = "invalid-addr"
+		req.Header.Set("X-Real-IP", "1.2.3.4")
+		rec := httptest.NewRecorder()
+
+		handleProxy(rec, req, stubEnvRunner{addr: addr}, "abc123")
+
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status = %d, want %d", rec.Code, http.StatusOK)
+		}
+		if gotXFF != "" {
+			t.Fatalf("X-Forwarded-For = %q, want empty", gotXFF)
+		}
+		if gotXRI != "" {
+			t.Fatalf("X-Real-IP = %q, want empty", gotXRI)
+		}
+	})
 }

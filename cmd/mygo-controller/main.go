@@ -18,18 +18,16 @@ import (
 	"github.com/moby/moby/client"
 )
 
-const DefaultAddr = ":8080"
-
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	if err := run(ctx, stop, DefaultAddr); err != nil {
+	if err := run(ctx, stop); err != nil {
 		log.Fatalf("server exited with error: %v", err)
 	}
 }
 
-func run(ctx context.Context, stop context.CancelFunc, addr string) error {
+func run(ctx context.Context, stop context.CancelFunc) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("load configuration: %w", err)
@@ -46,7 +44,7 @@ func run(ctx context.Context, stop context.CancelFunc, addr string) error {
 		return fmt.Errorf("recover: %w", err)
 	}
 
-	srv := server.New(addr, cfg, mgr)
+	srv := server.New(cfg.Addr, cfg, mgr)
 
 	lc := net.ListenConfig{
 		KeepAlive: 30 * time.Second,
@@ -69,7 +67,7 @@ func buildManager(cfg config.Config) (*env.Manager, error) {
 		DataDir:        cfg.DataDir,
 		TenantsDir:     cfg.TenantsDir,
 		TrustedProxies: cfg.TrustedProxies,
-		// TODO: temporary values; adjust depending on server workload.
+		// Temporary values; adjust depending on server workload.
 		MemoryBytes: 128 << 20,
 		NanoCPUs:    500_000_000,
 		PidsLimit:   64,

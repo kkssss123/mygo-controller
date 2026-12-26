@@ -10,6 +10,7 @@ import (
 )
 
 const (
+	DefaultAddr            = ":8080"
 	DefaultMaxEnvironments = 30
 	DefaultPerIPLimit      = 3
 	DefaultPerIPWindow     = time.Hour
@@ -18,6 +19,7 @@ const (
 )
 
 type Config struct {
+	Addr            string
 	BaseDomain      string
 	EntryPath       string
 	HMACKey         string
@@ -35,6 +37,10 @@ type Config struct {
 
 func Load() (Config, error) {
 	var cfg Config
+
+	if cfg.Addr = strings.TrimSpace(os.Getenv("MCTR_ADDR")); cfg.Addr == "" {
+		cfg.Addr = DefaultAddr
+	}
 
 	cfg.BaseDomain = strings.Trim(strings.ToLower(strings.TrimSpace(os.Getenv("MCTR_BASE_DOMAIN"))), ".")
 	if cfg.BaseDomain == "" {

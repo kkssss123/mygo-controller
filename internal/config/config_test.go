@@ -8,11 +8,9 @@ import (
 )
 
 var envKeys = []string{
-	"MCTR_ENTRY_PATH", "MCTR_HMAC_KEY", "MCTR_MAX_ENVIRONMENTS",
-	"MCTR_PER_IP_LIMIT", "MCTR_PER_IP_WINDOW", "MCTR_GLOBAL_LIMIT",
-	"MCTR_GLOBAL_WINDOW", "MCTR_TRUSTED_PROXIES", "MCTR_DOCKER_IMAGE",
-	"MCTR_DOCKER_USER", "MCTR_DATA_DIR", "MCTR_TENANTS_DIR",
-	"MCTR_BASE_DOMAIN",
+	"MCTR_ADDR", "MCTR_ENTRY_PATH", "MCTR_HMAC_KEY", "MCTR_MAX_ENVIRONMENTS", "MCTR_PER_IP_LIMIT",
+	"MCTR_PER_IP_WINDOW", "MCTR_GLOBAL_LIMIT", "MCTR_GLOBAL_WINDOW", "MCTR_TRUSTED_PROXIES",
+	"MCTR_DOCKER_IMAGE", "MCTR_DOCKER_USER", "MCTR_DATA_DIR", "MCTR_TENANTS_DIR", "MCTR_BASE_DOMAIN",
 }
 
 func setEnv(t *testing.T, env map[string]string) {
@@ -41,6 +39,7 @@ func TestLoad(t *testing.T) {
 				"MCTR_HMAC_KEY":    "secret-key",
 			},
 			want: config.Config{
+				Addr:            ":8080",
 				BaseDomain:      "mygo-demo.me",
 				EntryPath:       "/demo",
 				HMACKey:         "secret-key",
@@ -54,6 +53,7 @@ func TestLoad(t *testing.T) {
 		{
 			name: "override all limits",
 			env: map[string]string{
+				"MCTR_ADDR":             " :12345 ",
 				"MCTR_BASE_DOMAIN":      "mygo-demo.me",
 				"MCTR_ENTRY_PATH":       " /custom-demo ",
 				"MCTR_HMAC_KEY":         " another-secret ",
@@ -64,6 +64,7 @@ func TestLoad(t *testing.T) {
 				"MCTR_GLOBAL_WINDOW":    "2m",
 			},
 			want: config.Config{
+				Addr:            ":12345",
 				BaseDomain:      "mygo-demo.me",
 				EntryPath:       "/custom-demo",
 				HMACKey:         "another-secret",
@@ -87,6 +88,7 @@ func TestLoad(t *testing.T) {
 				"MCTR_TRUSTED_PROXIES": " 10.0.0.0/8 ",
 			},
 			want: config.Config{
+				Addr:            ":8080",
 				BaseDomain:      "mygo-demo.me",
 				EntryPath:       "/demo",
 				HMACKey:         "secret-key",
@@ -204,6 +206,7 @@ func TestLoad(t *testing.T) {
 				"MCTR_HMAC_KEY":    "secret-key",
 			},
 			want: config.Config{
+				Addr:            ":8080",
 				BaseDomain:      "mygo-demo.me",
 				EntryPath:       "/demo",
 				HMACKey:         "secret-key",
