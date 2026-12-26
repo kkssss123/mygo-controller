@@ -1,0 +1,41 @@
+name: Test
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Run tests
+        run: go test -v -race ./...
+
+      - name: Notify Discord
+        if: always()
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK" ]; then exit 0; fi
+
+          if [ "${JOB_STATUS}" = "success" ]; then
+            MSG="✅ **[MyGo-Controller ${GITHUB_REF_NAME}] Test succeeded**\nhttps://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          else
+            MSG="❌ **[MyGo-Controller ${GITHUB_REF_NAME}] Test failed**\nhttps://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          fi
+
+          curl -sS -H "Content-Type: application/json" \
+               -X POST \
+               -d "{\"content\": \"${MSG}\"}" \
+               "$DISCORD_WEBHOOK"

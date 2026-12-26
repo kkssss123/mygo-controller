@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Run tests
+        run: go test -race ./...
+
+      - name: Build binaries
+        env:
+          CGO_ENABLED: 0
+        run: |
+          mkdir -p dist
+          VERSION=${GITHUB_REF_NAME}
+          LDFLAGS="-s -w"
+
+          GOOS=linux   GOARCH=arm64 go build -ldflags="${LDFLAGS}" -o dist/mygo-controller-${VERSION}-linux-arm64 ./cmd/mygo-controller
+
+          cd dist && sha256sum * > SHA256SUMS.txt
+
+      - name: Create Github Release
+        uses: softprops/action-gh-release@v3
+        with:
+          generate_release_notes: true
+          files: dist/*
+
+      - name: Notify Discord
+        if: always()
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK" ]; then exit 0; fi
+
+          if [ "${JOB_STATUS}" = "success" ]; then
+            MSG="✅ **[MyGo-Controller ${GITHUB_REF_NAME}] Release succeeded**\nhttps://github.com/${GITHUB_REPOSITORY}/releases/tag/${GITHUB_REF_NAME}"
+          else
+            MSG="❌ **[MyGo-Controller ${GITHUB_REF_NAME}] Release failed**\nhttps://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          fi
+
+          curl -sS -H "Content-Type: application/json" \
+               -X POST \
+               -d "{\"content\": \"${MSG}\"}" \
+               "$DISCORD_WEBHOOK"
