@@ -1,0 +1,87 @@
+:root {
+  --bg: #f3f5f8;
+  --surface: #ffffff;
+  --text: #1a2230;
+  --muted: #667285;
+  --line: #e2e6ec;
+  --accent: #2563d9;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0f1318;
+    --surface: #171c23;
+    --text: #e5e9f0;
+    --muted: #8b97a8;
+    --line: #262d37;
+    --accent: #7aa5ff;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.4 var(--font);
+  -webkit-tap-highlight-color: transparent;
+}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.screen {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: calc(24px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px))
+           calc(24px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+}
+.card {
+  width: 100%;
+  max-width: 400px;
+  padding: 28px 24px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 8px 24px rgba(0, 0, 0, 0.06);
+}
+.brand { margin-bottom: 20px; text-align: center; }
+.brand h1 { margin: 0; font-size: 22px; }
+.tagline { margin: 6px 0 0; color: var(--muted); font-size: 14px; }
+.panel { display: flex; flex-direction: column; gap: 16px; }
+.help { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.5; text-align: center; }
+.submit {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 48px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--accent);
+  color: var(--surface);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.submit:not(:disabled):active { opacity: 0.85; }
+.submit:disabled { opacity: 0.6; cursor: progress; }
+.submit.is-loading::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .submit.is-loading::before { animation-duration: 2s; }
+}
+@media (max-width: 480px) {
+  .card { padding: 24px 18px; }
+}
