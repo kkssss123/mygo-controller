@@ -1,6 +1,6 @@
 # MyGo Controller
 
-**한국어** | [日本語](README.ja.md)
+**한국어** | [日本語](README.ja.md) · [Notion 개발 기록](https://app.notion.com/p/story2701/MyGo-Controller-438500aa63c880ee9566c3982977776c)
 
 [MyGo](https://github.com/kkssss123/mygo) 공개 데모를 위한 컨트롤러입니다. 방문자가 가입이나 CAPTCHA 없이 접속하면 브라우저마다 격리된 임시 MyGo 환경을 Docker 컨테이너로 만들어 주고, 서브도메인으로 들어온 요청을 해당 환경에 연결합니다. 단일 바이너리로 동작하며 Docker Engine API 클라이언트(Moby) 외에는 Go 표준 라이브러리 중심으로 구현했습니다.
 
